@@ -1,7 +1,7 @@
+import { OrbitInterface } from '@interstellar-tools/types';
+
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-
-import { OrbitInterface } from '@interstellar-tools/types';
 
 import { AU_IN_PX } from '../../../../config/constants';
 import { getFlatPosition } from '../../utils/orbit-orientation';
@@ -10,7 +10,6 @@ import { traceOrbit } from '../trace-orbit';
 const WIDTH = 1000;
 const HEIGHT = 1000;
 const CENTRE = 500;
-
 /** Traces an orbit on a canvas that only records its points. */
 const trace = (orbit: OrbitInterface, pxPerAu: number): [number, number][] => {
   const points: [number, number][] = [];
@@ -56,7 +55,6 @@ const distanceToPath = (
 
   return nearest;
 };
-
 const ellipse = {
   a: { value: 2, unit: 'au' },
   e: 0.4,

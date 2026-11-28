@@ -52,6 +52,7 @@ export const recordFrames = async (page: Page): Promise<void> => {
       requestFrame((time) => {
         current = [];
         callback(time);
+
         // Several loops share requestAnimationFrame; keep the frame that drew
         if (current.length) window.__lastFrameText = current;
       });
@@ -118,6 +119,7 @@ export const nextFrames = (page: Page): Promise<unknown> =>
     () =>
       new Promise((resolve) => {
         let left = 3;
+
         const tick = () =>
           --left ? requestAnimationFrame(tick) : resolve(null);
 
@@ -136,6 +138,7 @@ export const canvasChecksum = (page: Page): Promise<number> =>
     const canvas = document.querySelector('#spaceCanvas') as HTMLCanvasElement;
     const context = canvas.getContext('2d') as CanvasRenderingContext2D;
     const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+
     let sum = 0;
 
     for (let i = 0; i < data.length; i += 4) {

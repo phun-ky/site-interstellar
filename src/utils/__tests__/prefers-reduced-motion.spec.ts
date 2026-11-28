@@ -4,7 +4,6 @@ import { afterEach, describe, test } from 'node:test';
 import { prefersReducedMotion } from '../prefers-reduced-motion';
 
 const original = globalThis.matchMedia;
-
 const stubMatchMedia = (matches: boolean): string[] => {
   const queries: string[] = [];
 

@@ -20,7 +20,6 @@ const touch = (
     type,
     touchPoints: points.map(({ x, y }, id) => ({ x, y, id }))
   });
-
 /** Moves fingers from `from` to `to` in small steps, then lifts them. */
 const gesture = async (
   page: Page,
@@ -47,7 +46,6 @@ const gesture = async (
   await cdp.detach();
   await nextFrames(page);
 };
-
 /** The middle of the canvas, in page pixels. */
 const canvasCentre = async (page: Page): Promise<Point> => {
   const box = await page.locator('#spaceCanvas').boundingBox();
@@ -57,13 +55,11 @@ const canvasCentre = async (page: Page): Promise<Point> => {
     y: (box?.y ?? 0) + (box?.height ?? 0) / 2
   };
 };
-
 /** Two fingers either side of `centre`, `gap` pixels apart. */
 const fingers = ({ x, y }: Point, gap: number): Point[] => [
   { x: x - gap / 2, y },
   { x: x + gap / 2, y }
 ];
-
 const zoomLevel = async (page: Page): Promise<number> =>
   Number.parseFloat(await page.locator('#zoomLevel').innerText());
 

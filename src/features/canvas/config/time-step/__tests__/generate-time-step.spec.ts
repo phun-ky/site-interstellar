@@ -1,8 +1,9 @@
+import { MILLISECONDS_PER_DAY } from '@interstellar-tools/constants';
+
 import assert from 'node:assert';
 import { test, beforeEach, afterEach, describe } from 'node:test';
 
 import { lastTimestamp, SPEED_MODE, timeStep } from '..';
-import { MILLISECONDS_PER_DAY } from '@interstellar-tools/constants';
 import { generateTimeStep } from '../generate-time-step';
 
 // Mock `performance.now()`
