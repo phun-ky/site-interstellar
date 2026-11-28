@@ -1,6 +1,3 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import {
   ASTEROIDS,
   COMETS,
@@ -9,6 +6,9 @@ import {
   STARS,
   SYSTEMS
 } from '@interstellar-tools/constants';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import { findBodyById, getBodyKind } from '../body-catalog';
 import { getAbsolutePosition } from '../get-absolute-position';

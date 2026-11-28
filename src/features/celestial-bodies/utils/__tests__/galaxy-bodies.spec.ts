@@ -1,8 +1,8 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import { AU_PER_LY, GALAXIES } from '@interstellar-tools/constants';
 import { convertDistanceUnit } from '@interstellar-tools/equations';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import { getGalaxyBodies } from '../galaxy-bodies';
 
@@ -29,7 +29,6 @@ describe('the galaxies, placed on the map (#105)', () => {
       // Towards the centre is up the map (0, 1); the Milky Way turns right (1, 0)
       const longitude = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
       const away = Math.hypot(dx, dy) / AU_PER_LY;
-
       // Within 0.2° in the plane: the galactocentric frame is tilted a little
       // against the Sun's galactic one, as the Sun is about 20 pc above the
       // plane, and the nearer the pole a galaxy is, the more that turns it

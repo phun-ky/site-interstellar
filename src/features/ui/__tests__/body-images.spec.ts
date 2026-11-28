@@ -14,7 +14,6 @@ import {
 
 const FOLDER = new URL('../../../assets/images/bodies/', import.meta.url);
 const ENTRIES = Object.entries(BODY_IMAGES);
-
 /** A lossy WebP file's width and height, from its VP8 frame header. */
 const webpSize = (file: URL) => {
   const data = readFileSync(file);

@@ -213,6 +213,7 @@ test('the arrows setting limits arrows to the nearest N objects', async ({
 
     expect(targets, `Nearest ${count}`).toBeLessThanOrEqual(count);
     expect(targets, `Nearest ${count}`).toBeGreaterThan(0);
+
     if (count === 5) expect(targets).toBe(5);
   }
 

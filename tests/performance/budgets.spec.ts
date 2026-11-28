@@ -107,18 +107,14 @@ const TYPES: Record<string, ResourceType> = {
   Font: 'fonts',
   Image: 'images'
 };
-
 const IMAGE_URL = /\.(avif|gif|ico|jpe?g|png|svg|webp)$/;
-
 const median = (values: number[]): number =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-
 /** Clicks Moons, as a user does: the interaction INP is measured on. */
 const toggleMoons = async (page: Page): Promise<void> => {
   await page.locator('label[for="toggleMoons"]').click();
   await expect(page.locator('#toggleMoons')).toBeChecked();
 };
-
 const measure = async (
   page: Page,
   path: string,
@@ -222,7 +218,8 @@ for (const [path, budget] of Object.entries(BUDGETS)) {
       type: 'measured',
       description: JSON.stringify(result)
     });
-    console.log(`${path} ${JSON.stringify(result)}`);
+    // eslint-disable-next-line no-console -- the measurements are this run's output
+    console.log(`${path}${JSON.stringify(result)}`);
 
     for (const [type, limit] of Object.entries(budget.bytes)) {
       expect

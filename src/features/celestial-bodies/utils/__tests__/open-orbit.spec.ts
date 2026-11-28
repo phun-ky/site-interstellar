@@ -1,11 +1,11 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import {
   INTERSTELLAR_OBJECTS,
   J2000_UTC,
   STARS
 } from '@interstellar-tools/constants';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import { getOpenOrbitTrueAnomaly, solveHyperbolicKepler } from '../open-orbit';
 

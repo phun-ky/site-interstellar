@@ -5,11 +5,11 @@ import { openApp, recordFrames } from './helpers';
 
 const menuButton = (page: Page) => page.locator('#menuToggle');
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
-
 /** Opens Settings from the header menu. */
 const openSettings = async (page: Page) => {
   // Behind the menu button only where the header row doesn't fit
   if (await menuButton(page).isVisible()) await menuButton(page).click();
+
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(dialog(page)).toBeVisible();
 };
