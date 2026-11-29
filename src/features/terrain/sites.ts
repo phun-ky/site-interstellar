@@ -60,20 +60,6 @@ const PROJECTIONS = {
 };
 
 /**
- * The terrain sites on a body.
- *
- * @param {string} bodyId - The body's id.
- * @returns {TerrainSiteType[]} Its sites, if any.
- *
- * @example
- * ```ts
- * getTerrainSites('moon')[0]?.name; // "Tranquility Base"
- * ```
- */
-export const getTerrainSites = (bodyId: string): TerrainSiteType[] =>
-  TERRAIN_SITES.filter(({ body }) => body === bodyId);
-
-/**
  * A site's grid of heights, from its stored file's bytes.
  *
  * @param {TerrainSiteType} site - The site.

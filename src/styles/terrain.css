@@ -1,35 +1,28 @@
-/* The terrain view: a full-screen modal over the map, with the terrain in
-   the middle, its options on the left and its figures on the right. Loaded
-   with the view, the first time it opens */
-.int.mc-terrain:modal {
-  width: 100vw;
-  max-width: none;
-  height: 100dvh;
-  max-height: none;
-  border: 0;
-  color: var(--int-color-muted);
-  font-family: var(--int-font-family-sans);
-  font-size: 14px;
-  line-height: 1.4;
-  background-color: var(--int-color-space);
-  background-image:
-    linear-gradient(var(--int-color-grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--int-color-grid) 1px, transparent 1px);
-  background-size: 32px 32px;
-  accent-color: var(--int-color-teal);
-  /* Scrolling in the view must not scroll the page behind it */
-  overscroll-behavior: contain;
+/*
+ * The terrain page: the HUD's header, then the terrain in the middle, its
+ * options on the left and its figures on the right.
+ */
+@import '@fontsource/ibm-plex-sans-condensed/600.css';
+@import '@fontsource/ibm-plex-sans-condensed/700.css';
+@import './main.css';
+
+/* The page scrolls on a narrow screen; the map's page never does */
+body.int {
+  overflow: auto;
 }
 
-.int.mc-terrain::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: var(--int-color-space);
+.int.mc-brand {
+  text-decoration: none;
 }
 
-.int.mc-terrain[open] {
+.int.mc-terrain {
   display: grid;
   grid-template-rows: auto 1fr;
+  height: 100dvh;
+  padding-top: var(--int-header-height);
+  font-size: 14px;
+  line-height: 1.4;
+  accent-color: var(--int-color-teal);
 }
 
 .int.mc-terrain-head {
@@ -60,12 +53,6 @@
   color: var(--int-color-text);
 }
 
-.int.mc-terrain-head form {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-}
-
-.int.mc-terrain-close,
 .int.mc-terrain-button {
   display: inline-flex;
   align-items: center;
@@ -84,15 +71,6 @@
   cursor: pointer;
 }
 
-.int.mc-terrain-close kbd {
-  padding: 1px 6px;
-  border: 1px solid var(--int-color-line-strong);
-  font-family: var(--int-font-family-mono);
-  font-size: 11px;
-  color: var(--int-color-muted);
-}
-
-.int.mc-terrain-close:hover,
 .int.mc-terrain-button:hover:not(:disabled) {
   background: rgba(79, 239, 249, 0.12);
 }
@@ -353,9 +331,9 @@
 
 /* A narrow screen: one column, the terrain first, scrolling */
 @media (max-width: 1023px) {
-  .int.mc-terrain[open] {
+  .int.mc-terrain {
     display: block;
-    overflow-y: auto;
+    height: auto;
   }
 
   .int.mc-terrain-body {

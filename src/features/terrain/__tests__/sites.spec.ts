@@ -3,7 +3,6 @@ import { afterEach, describe, test } from 'node:test';
 
 import {
   decodeHeights,
-  getTerrainSites,
   loadHeights,
   siteCell,
   siteCoordinates,
@@ -12,22 +11,23 @@ import {
 
 const close = (a: number, b: number, eps: number) =>
   assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
-const meteor = getTerrainSites('earth')[0]!;
+const meteor = TERRAIN_SITES.find(({ id }) => id === 'meteor-crater')!;
 const realFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe('getTerrainSites', () => {
-  test('finds a site on each of Earth, the Moon and Mars, and none elsewhere', () => {
+describe('TERRAIN_SITES', () => {
+  test('has a site on each of Earth, the Moon and Mars', () => {
     assert.deepEqual(
-      ['earth', 'moon', 'mars'].map((body) =>
-        getTerrainSites(body).map(({ name }) => name)
-      ),
-      [['Meteor Crater'], ['Tranquility Base'], ['Jezero Crater']]
+      TERRAIN_SITES.map(({ body, name }) => [body, name]),
+      [
+        ['earth', 'Meteor Crater'],
+        ['moon', 'Tranquility Base'],
+        ['mars', 'Jezero Crater']
+      ]
     );
-    assert.deepEqual(getTerrainSites('venus'), []);
   });
 });
 

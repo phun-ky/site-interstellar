@@ -18,7 +18,7 @@ import { getOrbitState } from '../celestial-bodies/utils/get-orbit-state';
 import { drawSystemMap } from '../minimap/draw-system-map';
 import { updateMinimap } from '../minimap/update-minimap';
 import { getSystemMap } from '../minimap/utils/get-system-map';
-// Which bodies have terrain sites; the terrain view itself loads on demand
+// Which bodies have a site on the terrain page
 import TERRAIN_SITES from '../terrain/sites.json';
 
 import { getBodyFacts, hideBodyInfo } from './body-info';
@@ -350,10 +350,14 @@ const fillPanel = (body: CelestialBodyType): void => {
 
   fillImage(body);
 
-  const terrain = document.getElementById('focusTerrain');
+  const terrain = document.getElementById(
+    'focusTerrain'
+  ) as HTMLAnchorElement | null;
+  const site = TERRAIN_SITES.find(({ body: on }) => on === body.id);
 
   if (terrain) {
-    terrain.hidden = !TERRAIN_SITES.some((site) => site.body === body.id);
+    terrain.hidden = !site;
+    terrain.href = site ? `terrain.html?site=${site.id}` : '';
   }
 
   if (!facts) return;
@@ -577,9 +581,9 @@ const createFocusView = (): void => {
   const frame = make('span', '', 'mc-focus-image-frame');
   const img = make<HTMLImageElement>('img', '', '', 'focusImageImg');
   const narrow = globalThis.matchMedia(NARROW);
-  const terrain = make<HTMLButtonElement>(
-    'button',
-    '',
+  const terrain = make<HTMLAnchorElement>(
+    'a',
+    'Terrain scan',
     'mc-focus-terrain',
     'focusTerrain'
   );
@@ -607,18 +611,7 @@ const createFocusView = (): void => {
     make('dl', '', 'mc-focus-facts', 'focusFacts'),
     terrain
   );
-  terrain.type = 'button';
   terrain.hidden = true;
-  terrain.textContent = 'Terrain scan';
-  terrain.addEventListener('click', async () => {
-    const body = globalThis.FOCUSED_CELESTIAL_BODY;
-
-    if (!body) return;
-
-    const { openTerrainView } = await import('../terrain/terrain-view');
-
-    openTerrainView(body.id);
-  });
   caption.append(make('span', 'NAV'), make('b', '', '', 'focusMapCaption'));
   flags.append(make('span', 'Zoom locked', 'mc-focus-status-lock'));
   status.append(make('span', '', '', 'focusClock'), flags);

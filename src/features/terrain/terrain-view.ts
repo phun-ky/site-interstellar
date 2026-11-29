@@ -5,7 +5,6 @@ import {
 } from '@interstellar-tools/maps';
 
 import { ToggleBox } from '../../components/ToggleBox';
-import '../../styles/terrain.css';
 
 import {
   drawTerrain2d,
@@ -16,10 +15,10 @@ import {
   type TerrainColorsType
 } from './draw-terrain';
 import {
-  getTerrainSites,
   loadHeights,
   siteCell,
   siteCoordinates,
+  TERRAIN_SITES,
   type TerrainSiteType
 } from './sites';
 import {
@@ -144,21 +143,10 @@ const choices = (
 
   return fieldset;
 };
-/** The dialog, made the first time it opens. */
-const createTerrainView = (): HTMLDialogElement => {
-  const existing = document.getElementById('terrainView');
-
-  if (existing) return existing as HTMLDialogElement;
-
-  const dialog = make<HTMLDialogElement>(
-    'dialog',
-    '',
-    'mc-terrain',
-    'terrainView'
-  );
+/** The page's view: options, terrain and figures, under the HUD's header. */
+const createTerrainView = (): HTMLElement => {
+  const root = make('main', '', 'mc-terrain', 'terrainView');
   const head = make('header', '', 'mc-terrain-head');
-  const closeForm = make<HTMLFormElement>('form');
-  const close = make<HTMLButtonElement>('button', '', 'mc-terrain-close');
   const controls = make('section', '', 'mc-terrain-controls');
   const stage = make('div', '', 'mc-terrain-stage');
   const canvas = make<HTMLCanvasElement>(
@@ -184,14 +172,9 @@ const createTerrainView = (): HTMLDialogElement => {
   );
   const pad = make('fieldset', '', 'mc-terrain-pad');
 
-  dialog.setAttribute('aria-labelledby', 'terrainTitle');
-  closeForm.method = 'dialog';
-  close.append(make('span', 'Close'), make('kbd', 'Esc'));
-  closeForm.append(close);
   head.append(
     make('p', 'Terrain scan', 'mc-terrain-kind', 'terrainKind'),
-    make('h1', '', 'mc-terrain-title', 'terrainTitle'),
-    closeForm
+    make('h1', '', 'mc-terrain-title', 'terrainTitle')
   );
 
   layers.append(make('legend', 'Layers'));
@@ -225,11 +208,16 @@ const createTerrainView = (): HTMLDialogElement => {
     button('Reset view', 'terrainReset')
   );
 
-  const sites = make('div', '', '', 'terrainSites');
-
   controls.append(
     make('h2', 'Options', 'mc-terrain-heading'),
-    sites,
+    choices(
+      'Site',
+      'terrainSite',
+      TERRAIN_SITES.map(({ id, name, body }) => [
+        id,
+        `${name}, ${body[0]!.toUpperCase()}${body.slice(1)}`
+      ])
+    ),
     choices('View', 'terrainView', [
       ['3d', '3D terrain'],
       ['2d', '2D map']
@@ -261,18 +249,18 @@ const createTerrainView = (): HTMLDialogElement => {
   const body = make('div', '', 'mc-terrain-body');
 
   body.append(controls, stage, info);
-  dialog.append(head, body);
-  document.body.append(dialog);
-  wire(dialog);
+  root.append(head, body);
+  document.body.append(root);
+  wire(root);
 
-  return dialog;
+  return root;
 };
 /** An element inside a not yet attached tree, by id. */
 const byIdIn = (root: HTMLElement, id: string) =>
   root.querySelector<HTMLElement>(`#${id}`)!;
-/** Reads the HUD's colours, set on the dialog by main.css. */
-const readColors = (dialog: HTMLElement): TerrainColorsType => {
-  const style = getComputedStyle(dialog);
+/** Reads the HUD's colours, which main.css sets. */
+const readColors = (root: HTMLElement): TerrainColorsType => {
+  const style = getComputedStyle(root);
   const read = (name: string) => style.getPropertyValue(name).trim();
 
   return {
@@ -295,11 +283,11 @@ const currentInterval = (loaded: LoadedType) =>
 const render = (): void => {
   state.frame = 0;
 
-  const dialog = byId<HTMLDialogElement>('terrainView');
+  const root = byId('terrainView');
   const canvas = byId<HTMLCanvasElement>('terrainCanvas');
   const loaded = state.loaded;
 
-  if (!dialog?.open || !canvas || !loaded) return;
+  if (!root || !canvas || !loaded) return;
 
   const ratio = globalThis.devicePixelRatio || 1;
   const size = { width: canvas.clientWidth, height: canvas.clientHeight };
@@ -318,7 +306,7 @@ const render = (): void => {
 
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
 
-  const colors = readColors(dialog);
+  const colors = readColors(root);
   const interval = currentInterval(loaded);
   const levels = state.showContours ? contourLevels(loaded.grid, interval) : [];
 
@@ -518,23 +506,25 @@ const turn = (yaw: number, pitch: number) => {
   schedule();
 };
 /** Hooks up the controls, the canvas's dragging and pointer readout. */
-const wire = (dialog: HTMLDialogElement): void => {
-  const canvas = byIdIn(dialog, 'terrainCanvas') as HTMLCanvasElement;
-  const pointer = byIdIn(dialog, 'terrainPointer');
+const wire = (root: HTMLElement): void => {
+  const canvas = byIdIn(root, 'terrainCanvas') as HTMLCanvasElement;
+  const pointer = byIdIn(root, 'terrainPointer');
 
   let drag: { x: number; y: number } | null = null;
 
-  dialog.addEventListener('change', (event) => {
+  root.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement | HTMLSelectElement;
 
     if (target.name === 'terrainView') state.view = target.value as '3d' | '2d';
 
     if (target.name === 'terrainSite') {
-      const site = getTerrainSites(state.loaded?.site.body ?? '').find(
-        ({ id }) => id === target.value
-      );
+      const site = TERRAIN_SITES.find(({ id }) => id === target.value);
 
-      if (site) void loadSite(site);
+      if (site) {
+        // The address names the site, to share or come back to
+        history.replaceState(null, '', `?site=${site.id}`);
+        void loadSite(site);
+      }
     }
 
     if (target.id === 'terrainGrid') {
@@ -549,26 +539,26 @@ const wire = (dialog: HTMLDialogElement): void => {
 
     update();
   });
-  byIdIn(dialog, 'terrainExaggeration').addEventListener('input', (event) => {
+  byIdIn(root, 'terrainExaggeration').addEventListener('input', (event) => {
     state.camera = {
       ...state.camera,
       exaggeration: Number((event.target as HTMLInputElement).value)
     };
     update();
   });
-  byIdIn(dialog, 'terrainTurnLeft').addEventListener('click', () =>
+  byIdIn(root, 'terrainTurnLeft').addEventListener('click', () =>
     turn(TURN_STEP, 0)
   );
-  byIdIn(dialog, 'terrainTurnRight').addEventListener('click', () =>
+  byIdIn(root, 'terrainTurnRight').addEventListener('click', () =>
     turn(-TURN_STEP, 0)
   );
-  byIdIn(dialog, 'terrainTiltUp').addEventListener('click', () =>
+  byIdIn(root, 'terrainTiltUp').addEventListener('click', () =>
     turn(0, TILT_STEP)
   );
-  byIdIn(dialog, 'terrainTiltDown').addEventListener('click', () =>
+  byIdIn(root, 'terrainTiltDown').addEventListener('click', () =>
     turn(0, -TILT_STEP)
   );
-  byIdIn(dialog, 'terrainReset').addEventListener('click', () => {
+  byIdIn(root, 'terrainReset').addEventListener('click', () => {
     state.camera = { ...state.camera, ...DEFAULT_CAMERA };
     schedule();
   });
@@ -621,49 +611,31 @@ const wire = (dialog: HTMLDialogElement): void => {
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
   new ResizeObserver(schedule).observe(canvas);
-  dialog.addEventListener('close', () => {
-    state.loading = '';
-  });
 };
 
 /**
- * Opens the terrain view on a body's sites, with the first one loaded: its
- * terrain in 3D or as a 2D contour map, what it covers, and its marks.
- *
- * @param {string} bodyId - The body, by id.
+ * Builds the terrain page and loads its site: the one `?site=` names, or
+ * the first. Its terrain shows in 3D or as a 2D contour map, with what it
+ * covers and its marks.
  *
  * @example
  * ```ts
- * openTerrainView('mars');
+ * mountTerrainPage(); // on terrain.html?site=jezero
  * ```
  */
-export const openTerrainView = (bodyId: string): void => {
-  const sites = getTerrainSites(bodyId);
+export const mountTerrainPage = (): void => {
+  const asked = new URLSearchParams(location.search).get('site');
+  const site =
+    TERRAIN_SITES.find(({ id }) => id === asked) ?? TERRAIN_SITES[0]!;
 
-  if (sites.length === 0) return;
+  createTerrainView();
 
-  const dialog = createTerrainView();
-  const list = byId('terrainSites');
+  for (const input of document.querySelectorAll<HTMLInputElement>(
+    'input[name="terrainSite"]'
+  )) {
+    input.checked = input.value === site.id;
+  }
 
-  list.replaceChildren(
-    ...(sites.length > 1
-      ? [
-          choices(
-            'Site',
-            'terrainSite',
-            sites.map(({ id, name }) => [id, name])
-          )
-        ]
-      : [])
-  );
-
-  const first = list.querySelector<HTMLInputElement>('input');
-
-  if (first) first.checked = true;
-
-  state.loaded = null;
-  state.view = '3d';
   update();
-  dialog.showModal();
-  void loadSite(sites[0]!);
+  void loadSite(site);
 };

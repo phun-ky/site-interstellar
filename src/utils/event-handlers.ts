@@ -289,8 +289,8 @@ export const attachEventHandlers = (props: AttachEventHandlersPropsType) => {
   );
 
   document.addEventListener('keydown', (event) => {
-    // A modal dialog, such as the terrain view, has the keys: Escape closes
-    // it, not the focus view behind it
+    // A modal dialog, such as Settings, has the keys: Escape closes it, not
+    // the focus view behind it
     if (document.querySelector('dialog:modal')) return;
 
     // C puts the locked body back in the middle, unless typing in a field

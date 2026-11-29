@@ -10,25 +10,11 @@ import {
   recordFrames
 } from './helpers';
 
-const dialog = (page: Page) => page.locator('#terrainView');
 const status = (page: Page) => page.locator('#terrainStatus');
-/** Opens the focus view on a body: locked on it, it is in the middle. */
-const focus = async (page: Page, id: string): Promise<void> => {
-  await lockOn(page, id);
-  await page.waitForTimeout(1200);
-
-  const box = await page.locator('#spaceCanvas').boundingBox();
-
-  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
-  await expect(page.locator('#focusView')).toBeVisible();
-  await expect
-    .poll(() => readApp(page, (app) => app.FOCUSED_CELESTIAL_BODY?.id))
-    .toBe(id);
-};
-/** Opens the terrain view from the focus view, and waits for its heights. */
-const openTerrain = async (page: Page): Promise<void> => {
-  await page.locator('#focusTerrain').click();
-  await expect(dialog(page)).toBeVisible();
+/** Opens the terrain page on a site, and waits for its heights. */
+const openTerrain = async (page: Page, site = ''): Promise<void> => {
+  await page.goto(`terrain.html${site ? `?site=${site}` : ''}`);
+  await expect(page.locator('#terrainTitle')).not.toBeEmpty();
   await expect(status(page)).toBeEmpty();
   await nextFrames(page);
 };
@@ -51,22 +37,19 @@ const readCanvas = (page: Page) =>
     return { sum, drawn };
   });
 
-test.beforeEach(async ({ page }) => {
-  await recordFrames(page);
-  await openApp(page);
-});
-
 test.describe('on a desktop', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('opens from Earth’s focus view on Meteor Crater, drawn in 3D', async ({
+  test('opens on Meteor Crater, drawn in 3D, with its figures', async ({
     page
   }) => {
+    await recordFrames(page);
+
     const errors = collectErrors(page);
 
-    await focus(page, 'earth');
     await openTerrain(page);
 
+    await expect(page).toHaveTitle('Terrain scan · Interstellar');
     await expect(page.locator('#terrainTitle')).toHaveText('Meteor Crater');
     await expect(page.locator('#terrainKind')).toHaveText(/Impact crater/);
     await expect(page.locator('#terrainFacts')).toContainText(
@@ -85,20 +68,36 @@ test.describe('on a desktop', () => {
     expect(await page.evaluate(() => window.__violations)).toEqual([]);
   });
 
+  test('opens on the site the address names, and names the site picked', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+    await expect(page.locator('#terrainTitle')).toHaveText('Jezero Crater');
+    await expect(page.getByLabel('Jezero Crater, Mars')).toBeChecked();
+
+    await page.getByLabel('Tranquility Base, Moon').check();
+    await expect(page.locator('#terrainTitle')).toHaveText('Tranquility Base');
+    await expect(page.locator('#terrainMarks')).toContainText('Eagle');
+    await expect(page).toHaveURL(/terrain\.html\?site=apollo-11$/);
+    await expect(status(page)).toBeEmpty();
+    expect((await readCanvas(page)).drawn).toBeGreaterThan(5000);
+  });
+
+  test('an unknown site opens the first', async ({ page }) => {
+    await openTerrain(page, 'olympus-mons');
+    await expect(page.locator('#terrainTitle')).toHaveText('Meteor Crater');
+  });
+
   test('turns, tilts, switches to the 2D map and reads a place under the pointer', async ({
     page
   }) => {
-    await focus(page, 'earth');
     await openTerrain(page);
 
     const start = await readCanvas(page);
 
     await page.locator('#terrainTurnLeft').click();
     await nextFrames(page);
-
-    const turned = await readCanvas(page);
-
-    expect(turned.sum).not.toBe(start.sum);
+    expect((await readCanvas(page)).sum).not.toBe(start.sum);
 
     await page.locator('#terrainReset').click();
     await nextFrames(page);
@@ -123,7 +122,6 @@ test.describe('on a desktop', () => {
   test('turning contours off and changing the interval redraw it', async ({
     page
   }) => {
-    await focus(page, 'earth');
     await openTerrain(page);
 
     const before = await readCanvas(page);
@@ -131,10 +129,7 @@ test.describe('on a desktop', () => {
     await page.locator('label[for="terrainContours"]').click();
     await expect(page.locator('#terrainContours')).not.toBeChecked();
     await nextFrames(page);
-
-    const without = await readCanvas(page);
-
-    expect(without.sum).not.toBe(before.sum);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
 
     await page.locator('label[for="terrainContours"]').click();
     await page.locator('#terrainInterval').selectOption('50');
@@ -142,48 +137,10 @@ test.describe('on a desktop', () => {
     expect((await readCanvas(page)).sum).not.toBe(before.sum);
   });
 
-  test('Escape closes the terrain view only, back on its button', async ({
-    page
-  }) => {
-    await focus(page, 'earth');
-    await openTerrain(page);
-    await page.keyboard.press('Escape');
-
-    await expect(dialog(page)).toBeHidden();
-    await expect(page.locator('#focusView')).toBeVisible();
-    await expect(page.locator('#focusTerrain')).toBeFocused();
-  });
-
-  test('the Moon and Mars open on their landing sites', async ({ page }) => {
-    for (const [id, title, mark] of [
-      ['moon', 'Tranquility Base', 'Eagle'],
-      ['mars', 'Jezero Crater', 'Octavia E. Butler Landing']
-    ]) {
-      await focus(page, id!);
-      await openTerrain(page);
-      await expect(page.locator('#terrainTitle')).toHaveText(title!);
-      await expect(page.locator('#terrainMarks')).toContainText(mark!);
-      expect((await readCanvas(page)).drawn).toBeGreaterThan(5000);
-      await page.locator('.mc-terrain-close').click();
-      await expect(dialog(page)).toBeHidden();
-      await page.locator('#focusClose').click();
-      await page.waitForTimeout(1200);
-    }
-  });
-
-  test('a body without terrain sites has no Terrain scan button', async ({
-    page
-  }) => {
-    await focus(page, 'venus');
-    await expect(page.locator('#focusTerrain')).toBeHidden();
-  });
-
   test('has no accessibility violations', async ({ page }) => {
-    await focus(page, 'earth');
     await openTerrain(page);
 
     const { violations } = await new AxeBuilder({ page })
-      .include('#terrainView')
       .withTags([
         'wcag2a',
         'wcag2aa',
@@ -203,33 +160,64 @@ test.describe('on a desktop', () => {
   });
 });
 
+test.describe('from the map', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('the focus view links Earth, the Moon and Mars to their sites, and not Venus', async ({
+    page
+  }) => {
+    await recordFrames(page);
+    await openApp(page);
+
+    for (const [id, site] of [
+      ['earth', 'meteor-crater'],
+      ['moon', 'apollo-11'],
+      ['mars', 'jezero'],
+      ['venus', '']
+    ]) {
+      await lockOn(page, id!);
+      await page.waitForTimeout(1200);
+
+      const box = await page.locator('#spaceCanvas').boundingBox();
+
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await expect
+        .poll(() => readApp(page, (app) => app.FOCUSED_CELESTIAL_BODY?.id))
+        .toBe(id);
+
+      const link = page.locator('#focusTerrain');
+
+      if (site) {
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute('href', `terrain.html?site=${site}`);
+      } else {
+        await expect(link).toBeHidden();
+      }
+
+      await page.locator('#focusClose').click();
+      await page.waitForTimeout(1200);
+    }
+  });
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
   test('stacks the terrain over its options, with no page scroll sideways', async ({
     page
   }) => {
-    // The Lock menu is in the Systems sheet here
-    await page.locator('#systemsToggle').click();
-    await page.selectOption('#lockOn', 'earth');
-    await page.locator('#systemsToggle').click();
-    await page.waitForTimeout(1200);
-
-    const map = await page.locator('#spaceCanvas').boundingBox();
-
-    await page.touchscreen.tap(
-      map!.x + map!.width / 2,
-      map!.y + map!.height / 2
-    );
-    await expect(page.locator('#focusView')).toBeVisible();
     await openTerrain(page);
 
     const canvas = await page.locator('#terrainCanvas').boundingBox();
 
     expect(canvas!.width).toBeGreaterThan(300);
-    expect(canvas!.y).toBeLessThan(200);
+    expect(canvas!.y).toBeLessThan(250);
     expect(
-      await dialog(page).evaluate((element) => element.scrollWidth)
+      await page.evaluate(() => document.documentElement.scrollWidth)
     ).toBeLessThanOrEqual(390);
+
+    // The figures under it can be scrolled to
+    await page.locator('#terrainCredit').scrollIntoViewIfNeeded();
+    await expect(page.locator('#terrainCredit')).toBeInViewport();
   });
 });

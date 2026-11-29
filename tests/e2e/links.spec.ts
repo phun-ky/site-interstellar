@@ -21,7 +21,7 @@ import { recordFrames } from './helpers';
 const DIST = join(import.meta.dirname, '../../dist');
 
 /** The built pages, relative to the base URL. */
-const PAGES = ['./', '404.html'];
+const PAGES = ['./', '404.html', 'terrain.html'];
 
 /** Every `href` and `src` on the page, resolved, on the site's own origin. */
 const linksOn = async (page: Page): Promise<string[]> => {
