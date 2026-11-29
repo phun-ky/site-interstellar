@@ -1,0 +1,381 @@
+/* The terrain view: a full-screen modal over the map, with the terrain in
+   the middle, its options on the left and its figures on the right. Loaded
+   with the view, the first time it opens */
+.int.mc-terrain:modal {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  color: var(--int-color-muted);
+  font-family: var(--int-font-family-sans);
+  font-size: 14px;
+  line-height: 1.4;
+  background-color: var(--int-color-space);
+  background-image:
+    linear-gradient(var(--int-color-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--int-color-grid) 1px, transparent 1px);
+  background-size: 32px 32px;
+  accent-color: var(--int-color-teal);
+  /* Scrolling in the view must not scroll the page behind it */
+  overscroll-behavior: contain;
+}
+
+.int.mc-terrain::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--int-color-space);
+}
+
+.int.mc-terrain[open] {
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.int.mc-terrain-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 4px 24px;
+  padding: 20px var(--int-gutter) 16px;
+  border-bottom: 1px solid var(--int-color-line);
+}
+
+.int.mc-terrain-kind {
+  grid-column: 1;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--int-color-amber);
+}
+
+.int.mc-terrain-title {
+  grid-column: 1;
+  font-family: var(--int-font-family-heading);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--int-color-text);
+}
+
+.int.mc-terrain-head form {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.int.mc-terrain-close,
+.int.mc-terrain-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--int-color-cyan);
+  border-radius: 0;
+  font: inherit;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--int-color-text);
+  background: rgba(5, 8, 7, 0.85);
+  cursor: pointer;
+}
+
+.int.mc-terrain-close kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--int-color-line-strong);
+  font-family: var(--int-font-family-mono);
+  font-size: 11px;
+  color: var(--int-color-muted);
+}
+
+.int.mc-terrain-close:hover,
+.int.mc-terrain-button:hover:not(:disabled) {
+  background: rgba(79, 239, 249, 0.12);
+}
+
+.int.mc-terrain-button:disabled {
+  border-color: var(--int-color-line);
+  color: var(--int-color-muted);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.int.mc-terrain :focus-visible {
+  outline: 2px solid var(--int-color-cyan);
+  outline-offset: 2px;
+}
+
+.int.mc-terrain-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  min-height: 0;
+}
+
+.int.mc-terrain-controls,
+.int.mc-terrain-info {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px var(--int-gutter);
+  overflow-y: auto;
+}
+
+.int.mc-terrain-controls {
+  border-right: 1px solid var(--int-color-line);
+}
+
+.int.mc-terrain-info {
+  border-left: 1px solid var(--int-color-line);
+}
+
+.int.mc-terrain-heading {
+  font-family: var(--int-font-family-heading);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--int-color-text);
+}
+
+.int.mc-terrain-choices,
+.int.mc-terrain-layers,
+.int.mc-terrain-pad {
+  display: grid;
+  gap: 6px;
+  border: 0;
+}
+
+.int.mc-terrain-choices legend,
+.int.mc-terrain-layers legend,
+.int.mc-terrain-pad legend,
+.int.mc-terrain-field > span {
+  margin-bottom: 6px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--int-color-muted);
+}
+
+.int.mc-terrain-choices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--int-color-text);
+  cursor: pointer;
+}
+
+.int.mc-terrain-choices input[type='radio'] {
+  width: 18px;
+  height: 18px;
+}
+
+/* Grid lines has no meaning on the 2D map */
+.int.mc-terrain-layers .toggle:disabled + .toggle-label {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.int.mc-terrain-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 10px;
+}
+
+.int.mc-terrain-field > span {
+  grid-column: 1 / -1;
+}
+
+.int.mc-terrain-field select {
+  grid-column: 1 / -1;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--int-color-line-strong);
+  border-radius: 0;
+  font: inherit;
+  color: var(--int-color-text);
+  background: var(--int-color-field);
+}
+
+.int.mc-terrain-field input[type='range'] {
+  width: 100%;
+}
+
+.int.mc-terrain-field output {
+  min-width: 3ch;
+  font-variant-numeric: tabular-nums;
+  color: var(--int-color-cyan);
+}
+
+/* Turn and tilt: a cross of arrows, and Reset under it */
+.int.mc-terrain-pad {
+  grid-template-columns: repeat(3, 44px);
+  grid-template-areas:
+    'legend legend legend'
+    '. up .'
+    'left . right'
+    '. down .'
+    'reset reset reset';
+  justify-content: start;
+}
+
+.int.mc-terrain-pad legend {
+  grid-area: legend;
+}
+
+#terrainTiltUp {
+  grid-area: up;
+}
+
+#terrainTurnLeft {
+  grid-area: left;
+}
+
+#terrainTurnRight {
+  grid-area: right;
+}
+
+#terrainTiltDown {
+  grid-area: down;
+}
+
+#terrainReset {
+  grid-area: reset;
+  margin-top: 6px;
+}
+
+.int.mc-terrain-stage {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-height: 0;
+}
+
+.int.mc-terrain-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  /* Dragging turns the terrain, not the page */
+  touch-action: none;
+  cursor: grab;
+}
+
+.int.mc-terrain-canvas:active {
+  cursor: grabbing;
+}
+
+.int.mc-terrain-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--int-color-cyan);
+}
+
+.int.mc-terrain-status:empty {
+  display: none;
+}
+
+.int.mc-terrain-pointer {
+  padding: 8px var(--int-gutter) 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--int-color-muted);
+}
+
+.int.mc-terrain-facts {
+  display: grid;
+  gap: 2px;
+}
+
+.int.mc-terrain-facts > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  column-gap: 12px;
+  padding: 5px 10px;
+  background: linear-gradient(90deg, rgba(71, 184, 190, 0.08), transparent);
+}
+
+.int.mc-terrain-facts dt {
+  white-space: nowrap;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.int.mc-terrain-facts dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--int-color-cyan);
+}
+
+.int.mc-terrain-marks {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+}
+
+.int.mc-terrain-marks li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--int-color-amber);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 181, 71, 0.06);
+}
+
+.int.mc-terrain-marks b {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--int-color-text);
+}
+
+.int.mc-terrain-credit {
+  margin-top: auto;
+  font-size: 11px;
+}
+
+.int.mc-terrain-credit a {
+  color: var(--int-color-teal);
+}
+
+/* A narrow screen: one column, the terrain first, scrolling */
+@media (max-width: 1023px) {
+  .int.mc-terrain[open] {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .int.mc-terrain-body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .int.mc-terrain-stage {
+    order: -1;
+    height: 60dvh;
+  }
+
+  .int.mc-terrain-controls,
+  .int.mc-terrain-info {
+    overflow: visible;
+    border: 0;
+    border-top: 1px solid var(--int-color-line);
+  }
+
+  .int.mc-terrain-title {
+    font-size: 24px;
+  }
+}

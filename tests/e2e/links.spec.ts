@@ -13,6 +13,7 @@ import {
   BODY_IMAGES,
   getImageSources
 } from '../../src/features/ui/utils/body-images';
+import TERRAIN_SITES from '../../src/features/terrain/sites.json' with { type: 'json' };
 
 import { recordFrames } from './helpers';
 
@@ -179,6 +180,11 @@ const reachableUrls = async (
     new URL('browserconfig.xml', baseURL).href
   )) {
     urls.add(url);
+  }
+
+  // The terrain view's heights, fetched as terrain/<id>.u16
+  for (const { id } of TERRAIN_SITES) {
+    urls.add(new URL(`terrain/${id}.u16`, baseURL).href);
   }
 
   for (const id of Object.keys(BODY_IMAGES)) {

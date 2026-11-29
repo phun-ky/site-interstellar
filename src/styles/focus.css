@@ -78,8 +78,35 @@
 
 .int.mc-focus[hidden],
 .int.mc-focus-close[hidden],
-.int.mc-focus-live[hidden] {
+.int.mc-focus-live[hidden],
+.int.mc-focus-terrain[hidden] {
   display: none;
+}
+
+/* Opens the terrain view, for a body with terrain sites */
+.int.mc-focus-terrain {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 0 14px;
+  border: 1px solid var(--int-color-amber);
+  border-radius: 0;
+  font: inherit;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--int-color-text);
+  background: rgba(255, 181, 71, 0.08);
+  cursor: pointer;
+}
+
+.int.mc-focus-terrain:hover {
+  background: rgba(255, 181, 71, 0.16);
+}
+
+.int.mc-focus-terrain:focus-visible {
+  outline: 2px solid var(--int-color-cyan);
+  outline-offset: 2px;
 }
 
 .int.mc-focus:focus {

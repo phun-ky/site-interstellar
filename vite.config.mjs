@@ -76,6 +76,11 @@ export default defineConfig({
             return 'css/bodies-[hash].css';
           }
 
+          // The lazily loaded terrain view's styles
+          if (assetInfo.names.some((name) => name.startsWith('terrain'))) {
+            return 'css/terrain-[hash].css';
+          }
+
           // The lazily loaded focus view's styles
           if (assetInfo.names.some((name) => name.startsWith('focus'))) {
             return 'css/focus-[hash].css';

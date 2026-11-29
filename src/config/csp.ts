@@ -16,6 +16,8 @@ export const CSP_DIRECTIVES: Readonly<Record<string, readonly string[]>> = {
   'manifest-src': ["'self'"],
   // The background sound, fetched only once someone turns sound on
   'media-src': ["'self'"],
+  // The terrain view's heights, fetched from the site when it opens
+  'connect-src': ["'self'"],
   'base-uri': ["'none'"],
   'form-action': ["'none'"]
 };
