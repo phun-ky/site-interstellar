@@ -4,8 +4,6 @@ import {
   type GridInterface
 } from '@interstellar-tools/maps';
 
-import { ToggleBox } from '../../components/ToggleBox';
-
 import {
   drawTerrain2d,
   drawTerrain3d,
@@ -178,21 +176,20 @@ const createTerrainView = (): HTMLElement => {
   );
 
   layers.append(make('legend', 'Layers'));
-  // The HUD's ON/OFF rows, as in Settings
+  // The HUD's ON/OFF rows, as in Settings. ToggleBox's markup, written out:
+  // importing the component would split it, with its CSS, into a chunk the
+  // map's page loads too, past its performance budget
   layers.insertAdjacentHTML(
     'beforeend',
-    ToggleBox({
-      id: 'terrainGrid',
-      name: 'terrainGrid',
-      checked: true,
-      label: 'Grid lines'
-    }) +
-      ToggleBox({
-        id: 'terrainContours',
-        name: 'terrainContours',
-        checked: true,
-        label: 'Contour lines'
-      })
+    [
+      ['terrainGrid', 'Grid lines'],
+      ['terrainContours', 'Contour lines']
+    ]
+      .map(
+        ([id, label]) =>
+          `<div class="int toggle-controls"><input type="checkbox" checked name="${id}" id="${id}" class="int toggle"><label class="int toggle-label" for="${id}"><span class="int">${label}</span><span class="int toggle-state" aria-hidden="true"></span></label></div>`
+      )
+      .join('')
   );
   exaggeration.type = 'range';
   exaggeration.min = '1';

@@ -5,6 +5,9 @@
 @import '@fontsource/ibm-plex-sans-condensed/600.css';
 @import '@fontsource/ibm-plex-sans-condensed/700.css';
 @import './main.css';
+/* ToggleBox's styles, for the rows the page writes out */
+@import '../components/Checkbox/styles/checkbox.css';
+@import '../components/ToggleBox/styles/toggleBox.css';
 
 /* The page scrolls on a narrow screen; the map's page never does */
 body.int {
