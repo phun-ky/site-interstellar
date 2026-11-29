@@ -1,0 +1,223 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, test } from '@playwright/test';
+
+import {
+  collectErrors,
+  lockOn,
+  nextFrames,
+  openApp,
+  readApp,
+  recordFrames
+} from './helpers';
+
+const status = (page: Page) => page.locator('#terrainStatus');
+/** Opens the terrain page on a site, and waits for its heights. */
+const openTerrain = async (page: Page, site = ''): Promise<void> => {
+  await page.goto(`terrain.html${site ? `?site=${site}` : ''}`);
+  await expect(page.locator('#terrainTitle')).not.toBeEmpty();
+  await expect(status(page)).toBeEmpty();
+  await nextFrames(page);
+};
+/** A checksum of the terrain canvas, and how many pixels aren't background. */
+const readCanvas = (page: Page) =>
+  page.locator('#terrainCanvas').evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const { data } = canvas
+      .getContext('2d')!
+      .getImageData(0, 0, canvas.width, canvas.height);
+    let sum = 0;
+    let drawn = 0;
+
+    for (let i = 0; i < data.length; i += 4) {
+      sum = (sum * 31 + data[i]! + data[i + 1]! * 3 + data[i + 2]! * 7) >>> 0;
+
+      if (data[i]! + data[i + 1]! + data[i + 2]! > 60) drawn++;
+    }
+
+    return { sum, drawn };
+  });
+
+test.describe('on a desktop', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('opens on Meteor Crater, drawn in 3D, with its figures', async ({
+    page
+  }) => {
+    await recordFrames(page);
+
+    const errors = collectErrors(page);
+
+    await openTerrain(page);
+
+    await expect(page).toHaveTitle('Terrain scan · Interstellar');
+    await expect(page.locator('#terrainTitle')).toHaveText('Meteor Crater');
+    await expect(page.locator('#terrainKind')).toHaveText(/Impact crater/);
+    await expect(page.locator('#terrainFacts')).toContainText(
+      'Highest point1,748.1 m'
+    );
+    await expect(page.locator('#terrainFacts')).toContainText(
+      'Lowest point1,562.7 m'
+    );
+    await expect(page.locator('#terrainMarks')).toContainText('Crater centre');
+    await expect(page.locator('#terrainCanvas')).toHaveAttribute(
+      'aria-label',
+      /3D terrain of Meteor Crater, 4 km by 4 km/
+    );
+    expect((await readCanvas(page)).drawn).toBeGreaterThan(5000);
+    expect(errors).toEqual([]);
+    expect(await page.evaluate(() => window.__violations)).toEqual([]);
+  });
+
+  test('opens on the site the address names, and names the site picked', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+    await expect(page.locator('#terrainTitle')).toHaveText('Jezero Crater');
+    await expect(page.getByLabel('Jezero Crater, Mars')).toBeChecked();
+
+    await page.getByLabel('Tranquility Base, Moon').check();
+    await expect(page.locator('#terrainTitle')).toHaveText('Tranquility Base');
+    await expect(page.locator('#terrainMarks')).toContainText('Eagle');
+    await expect(page).toHaveURL(/terrain\.html\?site=apollo-11$/);
+    await expect(status(page)).toBeEmpty();
+    expect((await readCanvas(page)).drawn).toBeGreaterThan(5000);
+  });
+
+  test('an unknown site opens the first', async ({ page }) => {
+    await openTerrain(page, 'olympus-mons');
+    await expect(page.locator('#terrainTitle')).toHaveText('Meteor Crater');
+  });
+
+  test('turns, tilts, switches to the 2D map and reads a place under the pointer', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const start = await readCanvas(page);
+
+    await page.locator('#terrainTurnLeft').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(start.sum);
+
+    await page.locator('#terrainReset').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).toBe(start.sum);
+
+    await page.getByLabel('2D map').check();
+    await nextFrames(page);
+    await expect(page.locator('#terrainTurnLeft')).toBeDisabled();
+    expect((await readCanvas(page)).sum).not.toBe(start.sum);
+
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    await page.mouse.move(
+      canvas!.x + canvas!.width / 2,
+      canvas!.y + canvas!.height / 2
+    );
+    await expect(page.locator('#terrainPointer')).toHaveText(
+      /^35\.0\d{3}° N, 111\.0\d{3}° W · 1,\d{3}(\.\d)? m$/
+    );
+  });
+
+  test('turning contours off and changing the interval redraw it', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const before = await readCanvas(page);
+
+    await page.locator('label[for="terrainContours"]').click();
+    await expect(page.locator('#terrainContours')).not.toBeChecked();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+
+    await page.locator('label[for="terrainContours"]').click();
+    await page.locator('#terrainInterval').selectOption('50');
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+  });
+
+  test('has no accessibility violations', async ({ page }) => {
+    await openTerrain(page);
+
+    const { violations } = await new AxeBuilder({ page })
+      .withTags([
+        'wcag2a',
+        'wcag2aa',
+        'wcag21a',
+        'wcag21aa',
+        'wcag22aa',
+        'best-practice'
+      ])
+      .analyze();
+
+    expect(
+      violations.map(
+        ({ id, nodes }) =>
+          `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`
+      )
+    ).toEqual([]);
+  });
+});
+
+test.describe('from the map', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('the focus view links Earth, the Moon and Mars to their sites, and not Venus', async ({
+    page
+  }) => {
+    await recordFrames(page);
+    await openApp(page);
+
+    for (const [id, site] of [
+      ['earth', 'meteor-crater'],
+      ['moon', 'apollo-11'],
+      ['mars', 'jezero'],
+      ['venus', '']
+    ]) {
+      await lockOn(page, id!);
+      await page.waitForTimeout(1200);
+
+      const box = await page.locator('#spaceCanvas').boundingBox();
+
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await expect
+        .poll(() => readApp(page, (app) => app.FOCUSED_CELESTIAL_BODY?.id))
+        .toBe(id);
+
+      const link = page.locator('#focusTerrain');
+
+      if (site) {
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute('href', `terrain.html?site=${site}`);
+      } else {
+        await expect(link).toBeHidden();
+      }
+
+      await page.locator('#focusClose').click();
+      await page.waitForTimeout(1200);
+    }
+  });
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('stacks the terrain over its options, with no page scroll sideways', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    expect(canvas!.width).toBeGreaterThan(300);
+    expect(canvas!.y).toBeLessThan(250);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(390);
+
+    // The figures under it can be scrolled to
+    await page.locator('#terrainCredit').scrollIntoViewIfNeeded();
+    await expect(page.locator('#terrainCredit')).toBeInViewport();
+  });
+});

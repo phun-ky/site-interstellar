@@ -1,0 +1,124 @@
+[
+  {
+    "id": "meteor-crater",
+    "body": "earth",
+    "name": "Meteor Crater",
+    "kind": "Impact crater",
+    "heightReference": "sea level",
+    "rows": 256,
+    "columns": 256,
+    "cellSize": {
+      "x": 15.64812422420374,
+      "y": 15.648137678520133
+    },
+    "min": 1562.6742248535156,
+    "step": 0.002829246184545546,
+    "projection": {
+      "name": "mercator",
+      "R": 6378137
+    },
+    "transform": {
+      "origin": {
+        "x": -12361405.76890724,
+        "y": 4170055.519297665
+      },
+      "cellSize": {
+        "x": 19.109257071294063,
+        "y": 19.109257071294063
+      }
+    },
+    "markers": [
+      {
+        "name": "Crater centre",
+        "latitude": 35.0275,
+        "longitude": -111.0225
+      }
+    ],
+    "credit": {
+      "text": "Terrain Tiles on AWS: United States 3DEP (formerly NED) terrain data courtesy of the U.S. Geological Survey",
+      "url": "https://registry.opendata.aws/terrain-tiles/"
+    }
+  },
+  {
+    "id": "apollo-11",
+    "body": "moon",
+    "name": "Tranquility Base",
+    "kind": "Landing site, Apollo 11",
+    "heightReference": "the Moon’s 1737.4 km reference sphere",
+    "rows": 256,
+    "columns": 256,
+    "cellSize": {
+      "x": 8.00066480420681,
+      "y": 8.000000000004992
+    },
+    "min": -1966.330207824707,
+    "step": 0.0009308405004269611,
+    "projection": {
+      "name": "equirectangular",
+      "R": 1737400,
+      "lambda0": 3.141592653589793,
+      "phi1": 0.017453292519943295
+    },
+    "transform": {
+      "origin": {
+        "x": -4746722.000001399,
+        "y": 21462.000000006192
+      },
+      "cellSize": {
+        "x": 8.0000000000024,
+        "y": 8.0000000000024
+      }
+    },
+    "markers": [
+      {
+        "name": "Eagle",
+        "latitude": 0.6741,
+        "longitude": 23.473
+      }
+    ],
+    "credit": {
+      "text": "LROC NAC DTM of the Apollo 11 landing site: NASA/GSFC/Arizona State University",
+      "url": "https://data.lroc.im-ldi.com/lroc/view_rdr_product/NAC_DTM_APOLLO11"
+    }
+  },
+  {
+    "id": "jezero",
+    "body": "mars",
+    "name": "Jezero Crater",
+    "kind": "Landing site, Perseverance",
+    "heightReference": "Mars’s 3396.19 km reference sphere",
+    "rows": 256,
+    "columns": 256,
+    "cellSize": {
+      "x": 77.41975426240616,
+      "y": 81.60537972825774
+    },
+    "min": -2659.1068420410156,
+    "step": 0.01685019456518396,
+    "projection": {
+      "name": "equirectangular",
+      "R": 3396190
+    },
+    "transform": {
+      "origin": {
+        "x": 4575075.019905917,
+        "y": 1102855.1544792415
+      },
+      "cellSize": {
+        "x": 81.60537972837311,
+        "y": 81.60537972837311
+      }
+    },
+    "markers": [
+      {
+        "name": "Octavia E. Butler Landing",
+        "latitude": 18.4447,
+        "longitude": 77.4508
+      }
+    ],
+    "credit": {
+      "text": "CTX DTM K23_062530 / K23_062319: NASA/JPL/MSSS, USGS Astrogeology Analysis Ready Data",
+      "url": "https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms"
+    }
+  }
+]

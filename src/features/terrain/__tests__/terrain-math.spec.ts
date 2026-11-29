@@ -1,0 +1,156 @@
+import { createGrid } from '@interstellar-tools/maps';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import {
+  autoExaggeration,
+  downsample,
+  makeProjector,
+  niceInterval,
+  terrainStats
+} from '../terrain-math';
+
+const close = (a: number, b: number, eps = 1e-9) =>
+  assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
+const grid = (rows: number, columns: number, values: number[], cell = 10) =>
+  createGrid({ rows, columns, values, cellSize: { x: cell, y: cell } });
+/** Rising 1 m a 10 m cell to the east. */
+const ramp = grid(
+  4,
+  4,
+  Array.from({ length: 16 }, (_, i) => i % 4)
+);
+
+describe('downsample', () => {
+  test('takes block means, leaving out missing cells, with larger cells', () => {
+    const coarse = downsample(
+      grid(4, 4, [1, 3, 10, NaN, 5, 7, NaN, NaN, 0, 0, 2, 2, 0, 0, 2, 2]),
+      2
+    );
+
+    assert.deepEqual([...coarse.values], [4, 10, 0, 2]);
+    assert.deepEqual(coarse.cellSize, { x: 20, y: 20 });
+  });
+
+  test('leaves out a partial block at the far edges, and a block with no values is missing', () => {
+    const coarse = downsample(grid(3, 3, Array(9).fill(NaN)), 2);
+
+    assert.equal(coarse.rows, 1);
+    assert.equal(coarse.columns, 1);
+    assert.ok(Number.isNaN(coarse.values[0]!));
+  });
+});
+
+describe('terrainStats', () => {
+  test('finds the extremes, the ground covered and the mean slope', () => {
+    const stats = terrainStats(ramp);
+
+    assert.equal(stats.min, 0);
+    assert.equal(stats.max, 3);
+    assert.deepEqual(stats.minAt, { row: 0, column: 0 });
+    assert.deepEqual(stats.maxAt, { row: 0, column: 3 });
+    assert.equal(stats.width, 40);
+    assert.equal(stats.height, 40);
+    close(stats.meanSlope, (Math.atan(0.1) * 180) / Math.PI);
+  });
+
+  test('has no extremes or slope without heights', () => {
+    const stats = terrainStats(grid(3, 3, Array(9).fill(NaN)));
+
+    assert.ok(Number.isNaN(stats.min));
+    assert.ok(Number.isNaN(stats.max));
+    assert.ok(Number.isNaN(stats.meanSlope));
+  });
+});
+
+describe('niceInterval', () => {
+  test('rounds to 1, 2, 2.5 or 5 × a power of ten, about 12 lines', () => {
+    // Meteor Crater, Tranquility Base and Jezero's relief
+    assert.equal(niceInterval(185.4), 20);
+    assert.equal(niceInterval(61), 10);
+    assert.equal(niceInterval(1104.3), 100);
+    assert.equal(niceInterval(30), 2.5);
+    assert.equal(niceInterval(0), 1);
+    assert.equal(niceInterval(NaN), 1);
+  });
+});
+
+describe('makeProjector', () => {
+  const size = { width: 800, height: 600 };
+  const range = { min: 0, max: 3 };
+
+  test('looking straight down with north up, draws the grid as a map', () => {
+    const project = makeProjector(
+      ramp,
+      range,
+      { yaw: 0, pitch: Math.PI / 2, exaggeration: 1 },
+      size
+    );
+    const middle = project({ row: 1.5, column: 1.5 }, 1.5);
+    const northWest = project({ row: 0, column: 0 }, 0);
+    const southEast = project({ row: 3, column: 3 }, 0);
+
+    close(middle.x, 400);
+    close(middle.y, 300);
+    assert.ok(northWest.x < middle.x && northWest.y < middle.y);
+    assert.ok(southEast.x > middle.x && southEast.y > middle.y);
+    // Height doesn't move a point seen from straight above
+    close(project({ row: 0, column: 0 }, 3).y, northWest.y, 1e-6);
+  });
+
+  test('from the south, the north is farther and higher ground is drawn higher', () => {
+    const project = makeProjector(
+      ramp,
+      range,
+      { yaw: 0, pitch: Math.PI / 6, exaggeration: 1 },
+      size
+    );
+    const north = project({ row: 0, column: 1.5 }, 0);
+    const south = project({ row: 3, column: 1.5 }, 0);
+
+    assert.ok(north.depth > south.depth);
+    assert.ok(project({ row: 3, column: 1.5 }, 3).y < south.y);
+  });
+
+  test('keeps the terrain inside the canvas at any turn and tilt', () => {
+    for (let yaw = 0; yaw < 2 * Math.PI; yaw += 0.3) {
+      for (const pitch of [0.2, 0.6, 1.2, Math.PI / 2]) {
+        const project = makeProjector(
+          ramp,
+          range,
+          { yaw, pitch, exaggeration: 20 },
+          size
+        );
+
+        for (const row of [-0.5, 3.5]) {
+          for (const column of [-0.5, 3.5]) {
+            for (const z of [0, 3]) {
+              const { x, y } = project({ row, column }, z);
+
+              assert.ok(x >= 0 && x <= 800 && y >= 0 && y <= 600, `${x}, ${y}`);
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('autoExaggeration', () => {
+  const stats = (relief: number, width: number) => ({
+    ...terrainStats(ramp),
+    min: 0,
+    max: relief,
+    width,
+    height: width
+  });
+
+  test('makes the relief about a fifth of the width, from 1 to 20', () => {
+    // Meteor Crater: 185 m over 4 km
+    assert.equal(autoExaggeration(stats(185.4, 4006)), 4);
+    assert.equal(autoExaggeration(stats(1, 4006)), 20);
+    assert.equal(autoExaggeration(stats(5000, 4006)), 1);
+    assert.equal(autoExaggeration(stats(0, 4006)), 1);
+  });
+});
