@@ -256,7 +256,7 @@ test.describe('on a desktop', () => {
     await expect(centre).toHaveText(before!);
   });
 
-  test('Auto grid size follows the zoom, and the selected section stays', async ({
+  test('Auto grid size follows the zoom, and the selected section with it', async ({
     page
   }) => {
     await openTerrain(page, 'jezero');
@@ -273,10 +273,11 @@ test.describe('on a desktop', () => {
 
     // About 20 squares across a fifth of the plot
     await expect(auto).toHaveText('Auto (200 m)');
-    await expect(size).toHaveText(before!);
+    await expect(size).not.toHaveText(before!);
 
     await page.locator('#terrainReset').click();
     await expect(auto).toHaveText('Auto (1 km)');
+    await expect(size).toHaveText(before!);
   });
 
   test('moves the 3D view by Shift-drag, by choice and by Shift and the arrow keys', async ({

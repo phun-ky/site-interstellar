@@ -102,11 +102,10 @@ const state = {
   zoom: NO_ZOOM as ZoomType,
   /** Grid squares a side of the section hovered and selected. */
   sectionSize: 4,
-  /**
-   * The selected section's edges, on the full grid: kept as selected, so
-   * zooming, which changes the automatic grid size, doesn't change it.
-   */
+  /** The selected section's edges, on the full grid. */
   selected: null as SectionType | null,
+  /** The grid size the selected section was fitted to. */
+  selectedGridSize: 0,
   /** The place under the pointer, on the full grid. */
   hover: null as GridPositionInterface | null,
   /** Whether dragging the 3D view moves it, rather than turning it. */
@@ -487,6 +486,7 @@ const middle = ({ row0, row1, column0, column1 }: SectionType) => ({
 /** Selects the section round a place, at the section size on the grid now. */
 const select = (loaded: LoadedType, at: GridPositionInterface): void => {
   state.selected = sectionEdges(loaded, at, state.sectionSize);
+  state.selectedGridSize = currentGridSize(loaded);
 };
 /** Selects the section the page opens on: the first marked place's, or the middle's. */
 const selectFirst = (loaded: LoadedType): void =>
@@ -567,6 +567,11 @@ const update = (): void => {
 
   if (loaded) {
     const { stats, site } = loaded;
+
+    // A new grid size, picked or from zooming, fits the selection to it again
+    if (state.selected && currentGridSize(loaded) !== state.selectedGridSize) {
+      select(loaded, middle(state.selected));
+    }
 
     describeSection(loaded);
 
@@ -771,12 +776,8 @@ const wire = (root: HTMLElement): void => {
       state.sectionSize = Number(target.value);
     }
 
-    // A size picked fits the selection to the grid again, round its middle
-    if (
-      state.loaded &&
-      state.selected &&
-      (target.id === 'terrainGridSize' || target.id === 'terrainSectionSize')
-    ) {
+    // A section size picked fits the selection again, round its middle
+    if (state.loaded && state.selected && target.id === 'terrainSectionSize') {
       select(state.loaded, middle(state.selected));
     }
 
