@@ -137,6 +137,36 @@ test.describe('on a desktop', () => {
     expect((await readCanvas(page)).sum).not.toBe(before.sum);
   });
 
+  test('the grid size, in metres, redraws both views', async ({ page }) => {
+    await openTerrain(page, 'jezero');
+
+    const size = page.locator('#terrainGridSize');
+
+    await expect(size.locator('option')).toHaveText([
+      /^\d+(\.\d)? m$/,
+      /m$/,
+      /km$/,
+      /km$/
+    ]);
+
+    const before = await readCanvas(page);
+
+    await size.selectOption('4');
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+
+    // The 2D map has the grid too
+    await page.getByLabel('2D map').check();
+    await nextFrames(page);
+    await expect(page.locator('#terrainGrid')).toBeEnabled();
+
+    const map = await readCanvas(page);
+
+    await size.selectOption('1');
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(map.sum);
+  });
+
   test('has no accessibility violations', async ({ page }) => {
     await openTerrain(page);
 

@@ -53,6 +53,36 @@ export const downsample = (
   });
 };
 
+/**
+ * The highlighted area round a marked place: 4 × 4 grid squares, centred on
+ * the crossing of grid lines nearest it, kept on the mesh.
+ *
+ * @param {GridPositionInterface} position - The place, on the full grid.
+ * @param {number} factor - Full grid cells to a mesh cell, as in `downsample`.
+ * @param {number} gridSize - Mesh squares to a grid square.
+ * @param {{ rows: number, columns: number }} mesh - The mesh's size.
+ * @returns {{ row0: number, row1: number, column0: number, column1: number }} The area's edges, as mesh rows and columns.
+ */
+export const markerArea = (
+  { row, column }: GridPositionInterface,
+  factor: number,
+  gridSize: number,
+  mesh: { rows: number; columns: number }
+): { row0: number; row1: number; column0: number; column1: number } => {
+  const span = (value: number, count: number) => {
+    const crossing = Math.round((value - (factor - 1) / 2) / factor / gridSize);
+
+    return [
+      Math.max(0, (crossing - 2) * gridSize),
+      Math.min(count - 1, (crossing + 2) * gridSize)
+    ];
+  };
+  const [row0, row1] = span(row, mesh.rows);
+  const [column0, column1] = span(column, mesh.columns);
+
+  return { row0: row0!, row1: row1!, column0: column0!, column1: column1! };
+};
+
 export type TerrainStatsType = {
   min: number;
   max: number;

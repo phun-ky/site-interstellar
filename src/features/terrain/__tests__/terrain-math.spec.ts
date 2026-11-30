@@ -7,6 +7,7 @@ import {
   autoExaggeration,
   downsample,
   makeProjector,
+  markerArea,
   niceInterval,
   terrainStats
 } from '../terrain-math';
@@ -152,5 +153,36 @@ describe('autoExaggeration', () => {
     assert.equal(autoExaggeration(stats(1, 4006)), 20);
     assert.equal(autoExaggeration(stats(5000, 4006)), 1);
     assert.equal(autoExaggeration(stats(0, 4006)), 1);
+  });
+});
+
+describe('markerArea', () => {
+  const mesh = { rows: 64, columns: 64 };
+
+  test('is 4 × 4 grid squares, centred on the nearest crossing', () => {
+    // Full position 127.5 is mesh position 31.5, rounded to crossing 32;
+    // 20 is mesh position 4.625, nearest crossing 5
+    assert.deepEqual(markerArea({ row: 127.5, column: 20 }, 4, 1, mesh), {
+      row0: 30,
+      row1: 34,
+      column0: 3,
+      column1: 7
+    });
+    // Grid squares of 4 mesh squares: the crossing at mesh 32 is nearest
+    assert.deepEqual(markerArea({ row: 127.5, column: 127.5 }, 4, 4, mesh), {
+      row0: 24,
+      row1: 40,
+      column0: 24,
+      column1: 40
+    });
+  });
+
+  test('is cut at the mesh’s edges', () => {
+    assert.deepEqual(markerArea({ row: 0, column: 255 }, 4, 8, mesh), {
+      row0: 0,
+      row1: 16,
+      column0: 48,
+      column1: 63
+    });
   });
 });

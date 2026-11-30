@@ -35,6 +35,8 @@ const MIN_PITCH = 10 * DEG;
 const MAX_PITCH = 89 * DEG;
 const TURN_STEP = 15 * DEG;
 const TILT_STEP = 5 * DEG;
+/** Grid sizes offered, in mesh squares: from every mesh square to 8 × 8. */
+const GRID_SIZES = [1, 2, 4, 8];
 const INTERVALS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
 const DEFAULT_CAMERA = { yaw: -30 * DEG, pitch: 35 * DEG };
 const number = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
@@ -70,6 +72,8 @@ const state = {
   view: '3d' as '3d' | '2d',
   camera: { ...DEFAULT_CAMERA, exaggeration: 1 } as CameraType,
   showGrid: true,
+  /** Mesh squares to a grid square. */
+  gridSize: 1,
   showContours: true,
   /** 0 is the automatic interval. */
   interval: 0,
@@ -156,6 +160,7 @@ const createTerrainView = (): HTMLElement => {
   const info = make('section', '', 'mc-terrain-info');
   const layers = make('fieldset', '', 'mc-terrain-layers');
   const interval = make<HTMLSelectElement>('select', '', '', 'terrainInterval');
+  const gridSize = make<HTMLSelectElement>('select', '', '', 'terrainGridSize');
   const exaggeration = make<HTMLInputElement>(
     'input',
     '',
@@ -220,6 +225,7 @@ const createTerrainView = (): HTMLElement => {
       ['2d', '2D map']
     ]),
     layers,
+    control('Grid size', gridSize),
     control('Contour interval', interval),
     control('Vertical exaggeration', exaggeration, exaggerationOut),
     pad
@@ -315,6 +321,7 @@ const render = (): void => {
       range: loaded.stats,
       camera: state.camera,
       showGrid: state.showGrid,
+      gridSize: state.gridSize,
       levels,
       interval,
       markers: loaded.markers,
@@ -325,6 +332,10 @@ const render = (): void => {
     drawTerrain2d(context, size, {
       grid: loaded.grid,
       relief: loaded.relief,
+      mesh: loaded.mesh,
+      factor: loaded.factor,
+      showGrid: state.showGrid,
+      gridSize: state.gridSize,
       levels,
       interval,
       markers: loaded.markers,
@@ -341,7 +352,6 @@ const update = (): void => {
   const is3d = state.view === '3d';
 
   for (const id of [
-    'terrainGrid',
     'terrainExaggeration',
     'terrainTurnLeft',
     'terrainTurnRight',
@@ -381,8 +391,9 @@ const update = (): void => {
   schedule();
 };
 /** Fills the interval menu and the info column for a newly loaded site. */
-const describe = ({ site, stats, grid, markers }: LoadedType): void => {
+const describe = ({ site, stats, grid, mesh, markers }: LoadedType): void => {
   const interval = byId<HTMLSelectElement>('terrainInterval');
+  const gridSize = byId<HTMLSelectElement>('terrainGridSize');
   const relief = stats.max - stats.min;
   const auto = niceInterval(relief);
   const facts = byId('terrainFacts');
@@ -405,6 +416,13 @@ const describe = ({ site, stats, grid, markers }: LoadedType): void => {
     )
   );
   interval.value = '0';
+  // In m on the ground, as the mesh's squares are
+  gridSize.replaceChildren(
+    ...GRID_SIZES.map(
+      (size) => new Option(distance(mesh.cellSize.x * size), String(size))
+    )
+  );
+  gridSize.value = String(state.gridSize);
   byId('terrainKind').textContent = `Terrain scan · ${site.kind}`;
   byId('terrainTitle').textContent = site.name;
   facts.replaceChildren(
@@ -533,6 +551,8 @@ const wire = (root: HTMLElement): void => {
     }
 
     if (target.id === 'terrainInterval') state.interval = Number(target.value);
+
+    if (target.id === 'terrainGridSize') state.gridSize = Number(target.value);
 
     update();
   });

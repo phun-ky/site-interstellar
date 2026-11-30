@@ -8,7 +8,7 @@ import {
 } from '@interstellar-tools/maps';
 import type { Radians } from '@interstellar-tools/types';
 
-import { makeProjector, type CameraType } from './terrain-math';
+import { makeProjector, markerArea, type CameraType } from './terrain-math';
 
 export type TerrainColorsType = {
   background: string;
@@ -50,9 +50,6 @@ const drawMarker = (
   context.fillStyle = colors.marker;
   context.lineWidth = 1.5;
   context.beginPath();
-  context.ellipse(x, y, 9, 4.5, 0, 0, Math.PI * 2);
-  context.stroke();
-  context.beginPath();
   context.arc(x, y, 2.5, 0, Math.PI * 2);
   context.fill();
   context.beginPath();
@@ -72,6 +69,8 @@ const drawMarker = (
   context.fillText(name, x, y - lead - 13);
   context.restore();
 };
+/** How strongly a marked place's area is tinted. */
+const AREA_ALPHA = 0.25;
 
 export type Draw3dOptionsType = {
   /** The heights, and a coarser mesh of them, `factor` cells to a mesh cell. */
@@ -81,6 +80,8 @@ export type Draw3dOptionsType = {
   range: { min: number; max: number };
   camera: CameraType;
   showGrid: boolean;
+  /** Mesh squares to a grid square. */
+  gridSize: number;
   /** Contour levels, in m, or none. */
   levels: number[];
   interval: number;
@@ -106,12 +107,17 @@ export const drawTerrain3d = (
     range,
     camera,
     showGrid,
+    gridSize,
     levels,
     interval,
     markers,
     colors
   }: Draw3dOptionsType
 ): void => {
+  const areaFill = `color-mix(in srgb, ${colors.marker} ${AREA_ALPHA * 100}%, ${colors.background})`;
+  const areas = markers.map(({ position }) =>
+    markerArea(position, factor, gridSize, mesh)
+  );
   const project = makeProjector(grid, range, camera, size);
   // A mesh cell's centre, as a position on the full grid
   const offset = (factor - 1) / 2;
@@ -185,13 +191,65 @@ export const drawTerrain3d = (
     for (const { x, y } of corners.slice(1)) context.lineTo(x, y);
 
     context.closePath();
-    context.fillStyle = colors.background;
+
+    const row = Math.floor(index / mesh.columns);
+    const column = index % mesh.columns;
+    const area = areas.find(
+      (a) =>
+        row >= a.row0 &&
+        row < a.row1 &&
+        column >= a.column0 &&
+        column < a.column1
+    );
+    // The square's edges, by the mesh row or column each lies on
+    const edges = [
+      { from: 0, to: 1, along: 'row', at: row },
+      { from: 1, to: 2, along: 'column', at: column + 1 },
+      { from: 2, to: 3, along: 'row', at: row + 1 },
+      { from: 3, to: 0, along: 'column', at: column }
+    ];
+    const strokeEdges = (keep: (along: string, at: number) => boolean) => {
+      context.beginPath();
+
+      for (const { from, to, along, at } of edges) {
+        if (!keep(along, at)) continue;
+
+        context.moveTo(corners[from]!.x, corners[from]!.y);
+        context.lineTo(corners[to]!.x, corners[to]!.y);
+      }
+
+      context.stroke();
+    };
+
+    // Mixed, not see-through, and outlined in the same colour: otherwise the
+    // squares' smoothed edges show the dark ground between them as seams
+    context.fillStyle = area ? areaFill : colors.background;
     context.fill();
+
+    if (area) {
+      context.strokeStyle = areaFill;
+      context.lineWidth = 1;
+      context.stroke();
+    }
 
     if (showGrid) {
       context.strokeStyle = colors.grid;
       context.lineWidth = 0.75;
-      context.stroke();
+      strokeEdges(
+        (along, at) =>
+          at % gridSize === 0 ||
+          at === (along === 'row' ? mesh.rows : mesh.columns) - 1
+      );
+    }
+
+    if (area) {
+      context.strokeStyle = colors.marker;
+      context.lineWidth = 1.5;
+      strokeEdges((along, at) =>
+        along === 'row'
+          ? at === area.row0 || at === area.row1
+          : at === area.column0 || at === area.column1
+      );
     }
 
     for (const { level, ends } of bySquare.get(index) ?? []) {
@@ -219,6 +277,11 @@ export type Draw2dOptionsType = {
   grid: GridInterface;
   /** The shaded relief, drawn once per site: see {@link shadeRelief}. */
   relief: HTMLCanvasElement | OffscreenCanvas;
+  /** The 3D view's mesh, which the grid lines follow, as there. */
+  mesh: GridInterface;
+  factor: number;
+  showGrid: boolean;
+  gridSize: number;
   levels: number[];
   interval: number;
   markers: MarkerType[];
@@ -305,7 +368,7 @@ const scaleBarLength = (metres: number) => {
 
 /**
  * Draws the terrain as a 2D map: shaded relief, contour lines (every fifth
- * bolder), the markers and a scale bar.
+ * bolder), grid lines, the markers and a scale bar.
  *
  * @param {CanvasRenderingContext2D} context - The canvas's context, in CSS pixels.
  * @param {{ width: number, height: number }} size - The canvas's size, in CSS pixels.
@@ -314,7 +377,18 @@ const scaleBarLength = (metres: number) => {
 export const drawTerrain2d = (
   context: CanvasRenderingContext2D,
   size: { width: number; height: number },
-  { grid, relief, levels, interval, markers, colors }: Draw2dOptionsType
+  {
+    grid,
+    relief,
+    mesh,
+    factor,
+    showGrid,
+    gridSize,
+    levels,
+    interval,
+    markers,
+    colors
+  }: Draw2dOptionsType
 ): void => {
   const { scale, left, top } = fit2d(grid, size);
   // A grid position's place on the canvas: cells' centres are half a cell in
@@ -354,9 +428,70 @@ export const drawTerrain2d = (
     context.stroke();
   }
 
+  // A mesh row or column's place on the full grid
+  const fromMesh = (at: number) => at * factor + (factor - 1) / 2;
+
+  if (showGrid) {
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, at) => at).filter(
+        (at) => at % gridSize === 0 || at === count - 1
+      );
+    const first = toCanvas({ row: fromMesh(0), column: fromMesh(0) });
+    const last = toCanvas({
+      row: fromMesh(mesh.rows - 1),
+      column: fromMesh(mesh.columns - 1)
+    });
+
+    context.strokeStyle = colors.grid;
+    context.lineWidth = 0.75;
+    context.beginPath();
+
+    for (const at of lines(mesh.rows)) {
+      const { y } = toCanvas({ row: fromMesh(at), column: 0 });
+
+      context.moveTo(first.x, y);
+      context.lineTo(last.x, y);
+    }
+
+    for (const at of lines(mesh.columns)) {
+      const { x } = toCanvas({ row: 0, column: fromMesh(at) });
+
+      context.moveTo(x, first.y);
+      context.lineTo(x, last.y);
+    }
+
+    context.stroke();
+  }
+
   for (const { name, position } of markers) {
+    const area = markerArea(position, factor, gridSize, mesh);
+    const corner = toCanvas({
+      row: fromMesh(area.row0),
+      column: fromMesh(area.column0)
+    });
+    const across = toCanvas({
+      row: fromMesh(area.row1),
+      column: fromMesh(area.column1)
+    });
     const { x, y } = toCanvas(position);
 
+    context.fillStyle = colors.marker;
+    context.globalAlpha = AREA_ALPHA;
+    context.fillRect(
+      corner.x,
+      corner.y,
+      across.x - corner.x,
+      across.y - corner.y
+    );
+    context.globalAlpha = 1;
+    context.strokeStyle = colors.marker;
+    context.lineWidth = 1.5;
+    context.strokeRect(
+      corner.x,
+      corner.y,
+      across.x - corner.x,
+      across.y - corner.y
+    );
     drawMarker(context, x, y, name, colors);
   }
 
