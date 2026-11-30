@@ -1,5 +1,6 @@
 import {
   createGrid,
+  gridValueAt,
   slopeGrid,
   type GridInterface,
   type GridPositionInterface
@@ -71,6 +72,15 @@ export const toMesh = (
   column: (column - (factor - 1) / 2) / factor
 });
 
+/** A position in mesh rows and columns, on the full grid: `toMesh`'s inverse. */
+export const fromMesh = (
+  { row, column }: GridPositionInterface,
+  factor: number
+): GridPositionInterface => ({
+  row: row * factor + (factor - 1) / 2,
+  column: column * factor + (factor - 1) / 2
+});
+
 /**
  * The lines from `from` to `to`, both included, of a set `step` apart
  * through `origin`.
@@ -100,32 +110,151 @@ export const linesBetween = (
   return lines;
 };
 
+/** A section's edges, in mesh rows and columns. */
+export type SectionType = {
+  row0: number;
+  row1: number;
+  column0: number;
+  column1: number;
+};
+
 /**
- * The highlighted area round a marked place: 4 × 4 grid squares, centred on
- * the crossing of grid lines nearest it, cut at the mesh's edges.
+ * A section of the grid round a place: `size` × `size` grid squares, cut at
+ * the mesh's edges. An even size is centred on the crossing of grid lines
+ * nearest the place, an odd one on the square it is in.
  *
  * @param {GridPositionInterface} position - The place, in mesh rows and columns.
  * @param {GridLinesType} lines - The grid lines.
  * @param {{ rows: number, columns: number }} mesh - The mesh's size.
- * @returns {{ row0: number, row1: number, column0: number, column1: number }} The area's edges, in mesh rows and columns.
+ * @param {number} size - Grid squares a side, a whole number ≥ 1.
+ * @returns {SectionType} Its edges.
  */
-export const markerArea = (
+export const sectionArea = (
   position: GridPositionInterface,
   { origin, step }: GridLinesType,
-  mesh: { rows: number; columns: number }
-): { row0: number; row1: number; column0: number; column1: number } => {
+  mesh: { rows: number; columns: number },
+  size: number
+): SectionType => {
   const span = (axis: 'row' | 'column', count: number) => {
-    const crossing = Math.round((position[axis] - origin[axis]) / step[axis]);
+    const first = Math.round(
+      (position[axis] - origin[axis]) / step[axis] - size / 2
+    );
 
     return [
-      Math.max(0, origin[axis] + (crossing - 2) * step[axis]),
-      Math.min(count - 1, origin[axis] + (crossing + 2) * step[axis])
+      Math.max(0, origin[axis] + first * step[axis]),
+      Math.min(count - 1, origin[axis] + (first + size) * step[axis])
     ];
   };
   const [row0, row1] = span('row', mesh.rows);
   const [column0, column1] = span('column', mesh.columns);
 
   return { row0: row0!, row1: row1!, column0: column0!, column1: column1! };
+};
+
+/**
+ * The cells of a grid whose centres lie in a section, as a grid of their own.
+ *
+ * @param {GridInterface} grid - The grid.
+ * @param {SectionType} section - The section, in the grid's rows and columns.
+ * @returns {GridInterface} Its cells.
+ */
+export const subGrid = (
+  grid: GridInterface,
+  { row0, row1, column0, column1 }: SectionType
+): GridInterface => {
+  const top = Math.max(0, Math.ceil(row0));
+  const left = Math.max(0, Math.ceil(column0));
+  const rows = Math.min(grid.rows - 1, Math.floor(row1)) - top + 1;
+  const columns = Math.min(grid.columns - 1, Math.floor(column1)) - left + 1;
+
+  return createGrid({
+    rows,
+    columns,
+    values: Float64Array.from({ length: rows * columns }, (_, i) =>
+      gridValueAt(grid, top + Math.floor(i / columns), left + (i % columns))
+    ),
+    cellSize: grid.cellSize
+  });
+};
+
+/**
+ * Where a point lies in a triangle, as weights of its corners.
+ *
+ * @param {{ x: number, y: number }} point - The point.
+ * @param {{ x: number, y: number }[]} triangle - Its three corners.
+ * @returns {[number, number, number] | null} The weights, summing to 1, or null if outside it.
+ */
+export const barycentric = (
+  { x, y }: { x: number; y: number },
+  [a, b, c]: { x: number; y: number }[]
+): [number, number, number] | null => {
+  const d = (b!.y - c!.y) * (a!.x - c!.x) + (c!.x - b!.x) * (a!.y - c!.y);
+
+  if (Math.abs(d) < 1e-9) return null;
+
+  const wa = ((b!.y - c!.y) * (x - c!.x) + (c!.x - b!.x) * (y - c!.y)) / d;
+  const wb = ((c!.y - a!.y) * (x - c!.x) + (a!.x - c!.x) * (y - c!.y)) / d;
+  const wc = 1 - wa - wb;
+
+  return wa >= -1e-9 && wb >= -1e-9 && wc >= -1e-9 ? [wa, wb, wc] : null;
+};
+
+/** How far a view is zoomed in, and how far it is moved, in CSS pixels. */
+export type ZoomType = { zoom: number; x: number; y: number };
+
+export const NO_ZOOM: ZoomType = { zoom: 1, x: 0, y: 0 };
+
+const MAX_ZOOM = 16;
+
+/** A point on the canvas as zoomed: about the canvas's middle, then moved. */
+export const zoomPoint = (
+  point: { x: number; y: number },
+  size: { width: number; height: number },
+  { zoom, x, y }: ZoomType
+): { x: number; y: number } => ({
+  x: size.width / 2 + x + (point.x - size.width / 2) * zoom,
+  y: size.height / 2 + y + (point.y - size.height / 2) * zoom
+});
+
+/** `zoomPoint`'s inverse: where a point on the canvas was before the zoom. */
+export const unzoomPoint = (
+  point: { x: number; y: number },
+  size: { width: number; height: number },
+  { zoom, x, y }: ZoomType
+): { x: number; y: number } => ({
+  x: size.width / 2 + (point.x - size.width / 2 - x) / zoom,
+  y: size.height / 2 + (point.y - size.height / 2 - y) / zoom
+});
+
+/**
+ * Zooms a view by `factor`, keeping the canvas point `at` where it is,
+ * between no zoom and 16 times. Back at no zoom, it's centred again.
+ *
+ * @param {ZoomType} view - The view.
+ * @param {{ width: number, height: number }} size - The canvas's size, in CSS pixels.
+ * @param {{ x: number, y: number }} at - The point to keep in place.
+ * @param {number} factor - How much to zoom by: above 1 in, below 1 out.
+ * @returns {ZoomType} The zoomed view.
+ */
+export const zoomAbout = (
+  view: ZoomType,
+  size: { width: number; height: number },
+  at: { x: number; y: number },
+  factor: number
+): ZoomType => {
+  const zoom = Math.min(MAX_ZOOM, Math.max(1, view.zoom * factor));
+
+  if (zoom === 1) return NO_ZOOM;
+
+  const scale = zoom / view.zoom;
+  const ax = at.x - size.width / 2;
+  const ay = at.y - size.height / 2;
+
+  return {
+    zoom,
+    x: ax - (ax - view.x) * scale,
+    y: ay - (ay - view.y) * scale
+  };
 };
 
 export type TerrainStatsType = {

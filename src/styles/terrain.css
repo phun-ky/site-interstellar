@@ -193,12 +193,13 @@ body.int {
   color: var(--int-color-cyan);
 }
 
-/* Turn and tilt: a cross of arrows, and Reset under it */
+/* Turn, tilt and zoom: a cross of arrows, zoom out and in either side of
+   its top, and Reset under it */
 .int.mc-terrain-pad {
   grid-template-columns: repeat(3, 44px);
   grid-template-areas:
     'legend legend legend'
-    '. up .'
+    'out up in'
     'left . right'
     '. down .'
     'reset reset reset';
@@ -211,6 +212,14 @@ body.int {
 
 #terrainTiltUp {
   grid-area: up;
+}
+
+#terrainZoomOut {
+  grid-area: out;
+}
+
+#terrainZoomIn {
+  grid-area: in;
 }
 
 #terrainTurnLeft {
@@ -245,6 +254,11 @@ body.int {
   /* Dragging turns the terrain, not the page */
   touch-action: none;
   cursor: grab;
+}
+
+.int.mc-terrain-canvas:focus-visible {
+  outline: 2px solid var(--int-color-cyan);
+  outline-offset: -2px;
 }
 
 .int.mc-terrain-canvas:active {

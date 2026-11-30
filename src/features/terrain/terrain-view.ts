@@ -1,15 +1,17 @@
 import {
   contourLevels,
   gridValueAt,
-  type GridInterface
+  type GridInterface,
+  type GridPositionInterface
 } from '@interstellar-tools/maps';
 
 import {
   drawTerrain2d,
   drawTerrain3d,
-  fit2d,
   shadeRelief,
   type MarkerType,
+  type PickType,
+  type SectionDrawType,
   type TerrainColorsType
 } from './draw-terrain';
 import {
@@ -22,12 +24,18 @@ import {
 import {
   autoExaggeration,
   downsample,
+  fromMesh,
   niceInterval,
+  NO_ZOOM,
+  sectionArea,
+  subGrid,
   terrainStats,
   toMesh,
+  zoomAbout,
   type CameraType,
   type GridLinesType,
-  type TerrainStatsType
+  type TerrainStatsType,
+  type ZoomType
 } from './terrain-math';
 
 /** The most mesh cells along a side in the 3D view, to keep turning smooth. */
@@ -41,6 +49,13 @@ const TILT_STEP = 5 * DEG;
 const GRID_SIZES = [
   10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000
 ];
+/** Sections' sizes offered to hover and select, in grid squares a side. */
+const SECTION_SIZES = [1, 2, 4, 6, 8];
+/** A marked place's section, in grid squares a side. */
+const MARKED_SIZE = 4;
+const ZOOM_STEP = 1.5;
+/** How far a press can move and still be a click, in CSS pixels. */
+const CLICK_SLOP = 4;
 const INTERVALS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
 const DEFAULT_CAMERA = { yaw: -30 * DEG, pitch: 35 * DEG };
 const number = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
@@ -81,6 +96,14 @@ const state = {
   showContours: true,
   /** 0 is the automatic interval. */
   interval: 0,
+  zoom: NO_ZOOM as ZoomType,
+  /** Grid squares a side of the section hovered and selected. */
+  sectionSize: 4,
+  /** The selected section's and the hovered one's place, on the full grid. */
+  selected: null as GridPositionInterface | null,
+  hover: null as GridPositionInterface | null,
+  /** Where a point on the canvas is on the terrain, as last drawn. */
+  pick: null as PickType | null,
   frame: 0,
   /** Ignores a site that finishes loading after another was picked. */
   loading: ''
@@ -165,6 +188,12 @@ const createTerrainView = (): HTMLElement => {
   const layers = make('fieldset', '', 'mc-terrain-layers');
   const interval = make<HTMLSelectElement>('select', '', '', 'terrainInterval');
   const gridSize = make<HTMLSelectElement>('select', '', '', 'terrainGridSize');
+  const sectionSize = make<HTMLSelectElement>(
+    'select',
+    '',
+    '',
+    'terrainSectionSize'
+  );
   const exaggeration = make<HTMLInputElement>(
     'input',
     '',
@@ -205,8 +234,15 @@ const createTerrainView = (): HTMLElement => {
   exaggeration.max = '20';
   exaggeration.step = '1';
   exaggerationOut.htmlFor.add('terrainExaggeration');
+  sectionSize.append(
+    ...SECTION_SIZES.map(
+      (n) => new Option(`${n} × ${n} squares`, String(n), false, n === 4)
+    )
+  );
   pad.append(
-    make('legend', 'Turn and tilt'),
+    make('legend', 'Turn, tilt and zoom'),
+    button('−', 'terrainZoomOut', 'Zoom out'),
+    button('+', 'terrainZoomIn', 'Zoom in'),
     button('◀', 'terrainTurnLeft', 'Turn left'),
     button('▲', 'terrainTiltUp', 'Tilt up'),
     button('▶', 'terrainTurnRight', 'Turn right'),
@@ -230,12 +266,15 @@ const createTerrainView = (): HTMLElement => {
     ]),
     layers,
     control('Grid size', gridSize),
+    control('Section size', sectionSize),
     control('Contour interval', interval),
     control('Vertical exaggeration', exaggeration, exaggerationOut),
     pad
   );
 
   canvas.setAttribute('role', 'img');
+  // Focusable, so the arrow keys can move the selected section
+  canvas.tabIndex = 0;
   stage.append(
     canvas,
     make('p', '', 'mc-terrain-status', 'terrainStatus'),
@@ -248,6 +287,8 @@ const createTerrainView = (): HTMLElement => {
   info.append(
     make('h2', 'Land mass info', 'mc-terrain-heading'),
     make('dl', '', 'mc-terrain-facts', 'terrainFacts'),
+    make('h2', 'Selected section', 'mc-terrain-heading'),
+    make('dl', '', 'mc-terrain-facts', 'terrainSection'),
     make('h2', 'Key items', 'mc-terrain-heading'),
     make('ul', '', 'mc-terrain-marks', 'terrainMarks'),
     credit
@@ -333,9 +374,21 @@ const render = (): void => {
   const colors = readColors(root);
   const interval = currentInterval(loaded);
   const levels = state.showContours ? contourLevels(loaded.grid, interval) : [];
+  const section = (
+    position: GridPositionInterface | null,
+    size: number,
+    style: SectionDrawType['style']
+  ): SectionDrawType[] => (position ? [{ position, size, style }] : []);
+  const sections = [
+    ...loaded.markers.flatMap(({ position }) =>
+      section(position, MARKED_SIZE, 'marked')
+    ),
+    ...section(state.selected, state.sectionSize, 'selected'),
+    ...section(state.hover, state.sectionSize, 'hover')
+  ];
 
   if (state.view === '3d') {
-    drawTerrain3d(context, size, {
+    state.pick = drawTerrain3d(context, size, {
       grid: loaded.grid,
       mesh: loaded.mesh,
       factor: loaded.factor,
@@ -346,11 +399,13 @@ const render = (): void => {
       levels,
       interval,
       markers: loaded.markers,
+      sections,
+      zoom: state.zoom,
       colors
     });
   } else {
     loaded.relief ??= shadeRelief(loaded.grid, toRgb(colors.contour));
-    drawTerrain2d(context, size, {
+    state.pick = drawTerrain2d(context, size, {
       grid: loaded.grid,
       relief: loaded.relief,
       mesh: loaded.mesh,
@@ -360,12 +415,76 @@ const render = (): void => {
       levels,
       interval,
       markers: loaded.markers,
+      sections,
+      zoom: state.zoom,
       colors
     });
   }
 };
 const schedule = (): void => {
   if (!state.frame) state.frame = requestAnimationFrame(render);
+};
+const hint = () =>
+  `${state.view === '3d' ? 'Drag to turn and tilt' : 'Drag to move'}, scroll to zoom, and click to select a section.`;
+/** A row of figures, as in the info column. */
+const fact = (term: string, value: string) => {
+  const row = make('div');
+
+  row.append(make('dt', term), make('dd', value));
+
+  return row;
+};
+/** The selected section's edges, on the full grid. */
+const selectedSection = (loaded: LoadedType, at: GridPositionInterface) => {
+  const { row0, row1, column0, column1 } = sectionArea(
+    toMesh(at, loaded.factor),
+    gridLines(loaded),
+    loaded.mesh,
+    state.sectionSize
+  );
+  const from = fromMesh({ row: row0, column: column0 }, loaded.factor);
+  const to = fromMesh({ row: row1, column: column1 }, loaded.factor);
+
+  return {
+    row0: from.row,
+    row1: to.row,
+    column0: from.column,
+    column1: to.column
+  };
+};
+/** Fills the selected section's figures. */
+const describeSection = (loaded: LoadedType): void => {
+  const out = byId('terrainSection');
+
+  if (!state.selected) {
+    out.replaceChildren(fact('Section', 'Click the terrain to select one'));
+
+    return;
+  }
+
+  const edges = selectedSection(loaded, state.selected);
+  const { min, max, meanSlope } = terrainStats(subGrid(loaded.grid, edges));
+  const { cellSize } = loaded.grid;
+
+  out.replaceChildren(
+    fact(
+      'Size',
+      `${distance((edges.column1 - edges.column0) * cellSize.x)} × ${distance((edges.row1 - edges.row0) * cellSize.y)}`
+    ),
+    fact(
+      'Centre',
+      coordinates(
+        siteCoordinates(loaded.site, {
+          row: (edges.row0 + edges.row1) / 2,
+          column: (edges.column0 + edges.column1) / 2
+        })
+      )
+    ),
+    fact('Highest point', metres(max)),
+    fact('Lowest point', metres(min)),
+    fact('Relief', metres(max - min)),
+    fact('Mean slope', `${number.format(meanSlope)}°`)
+  );
 };
 /** Updates the controls and text to the state, and redraws. */
 const update = (): void => {
@@ -377,8 +496,7 @@ const update = (): void => {
     'terrainTurnLeft',
     'terrainTurnRight',
     'terrainTiltUp',
-    'terrainTiltDown',
-    'terrainReset'
+    'terrainTiltDown'
   ]) {
     byId<HTMLInputElement>(id).disabled = !is3d;
   }
@@ -390,9 +508,7 @@ const update = (): void => {
     `×${state.camera.exaggeration}`;
   byId<HTMLInputElement>('terrainContours').checked = state.showContours;
   byId<HTMLInputElement>('terrainGrid').checked = state.showGrid;
-  byId<HTMLElement>('terrainPointer').textContent = is3d
-    ? 'Drag the terrain to turn and tilt it.'
-    : 'Point at the map to read a place.';
+  byId<HTMLElement>('terrainPointer').textContent = hint();
 
   for (const input of document.querySelectorAll<HTMLInputElement>(
     'input[name="terrainView"]'
@@ -402,6 +518,8 @@ const update = (): void => {
 
   if (loaded) {
     const { stats, site } = loaded;
+
+    describeSection(loaded);
 
     byId('terrainCanvas').setAttribute(
       'aria-label',
@@ -418,13 +536,6 @@ const describe = ({ site, stats, grid, markers }: LoadedType): void => {
   const relief = stats.max - stats.min;
   const auto = niceInterval(relief);
   const facts = byId('terrainFacts');
-  const fact = (term: string, value: string) => {
-    const row = make('div');
-
-    row.append(make('dt', term), make('dd', value));
-
-    return row;
-  };
   const centre = siteCoordinates(site, {
     row: (grid.rows - 1) / 2,
     column: (grid.columns - 1) / 2
@@ -525,6 +636,13 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.camera = { ...DEFAULT_CAMERA, exaggeration: autoExaggeration(stats) };
     state.interval = 0;
     state.gridSize = 0;
+    state.zoom = NO_ZOOM;
+    state.hover = null;
+    // The first marked place's section is selected to begin with
+    state.selected = markers[0]?.position ?? {
+      row: (grid.rows - 1) / 2,
+      column: (grid.columns - 1) / 2
+    };
     describe(state.loaded);
     status.textContent = '';
     update();
@@ -547,12 +665,32 @@ const wire = (root: HTMLElement): void => {
   const canvas = byIdIn(root, 'terrainCanvas') as HTMLCanvasElement;
   const pointer = byIdIn(root, 'terrainPointer');
 
-  let drag: { x: number; y: number } | null = null;
+  let drag: { x: number; y: number; moved: boolean } | null = null;
+
+  const at = (event: { clientX: number; clientY: number }) => {
+    const rect = canvas.getBoundingClientRect();
+
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  const zoomBy = (factor: number, point?: { x: number; y: number }) => {
+    const size = { width: canvas.clientWidth, height: canvas.clientHeight };
+
+    state.zoom = zoomAbout(
+      state.zoom,
+      size,
+      point ?? { x: size.width / 2, y: size.height / 2 },
+      factor
+    );
+    schedule();
+  };
 
   root.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement | HTMLSelectElement;
 
-    if (target.name === 'terrainView') state.view = target.value as '3d' | '2d';
+    if (target.name === 'terrainView') {
+      state.view = target.value as '3d' | '2d';
+      state.zoom = NO_ZOOM;
+    }
 
     if (target.name === 'terrainSite') {
       const site = TERRAIN_SITES.find(({ id }) => id === target.value);
@@ -575,6 +713,10 @@ const wire = (root: HTMLElement): void => {
     if (target.id === 'terrainInterval') state.interval = Number(target.value);
 
     if (target.id === 'terrainGridSize') state.gridSize = Number(target.value);
+
+    if (target.id === 'terrainSectionSize') {
+      state.sectionSize = Number(target.value);
+    }
 
     update();
   });
@@ -599,55 +741,114 @@ const wire = (root: HTMLElement): void => {
   );
   byIdIn(root, 'terrainReset').addEventListener('click', () => {
     state.camera = { ...state.camera, ...DEFAULT_CAMERA };
+    state.zoom = NO_ZOOM;
     schedule();
   });
+  byIdIn(root, 'terrainZoomIn').addEventListener('click', () =>
+    zoomBy(ZOOM_STEP)
+  );
+  byIdIn(root, 'terrainZoomOut').addEventListener('click', () =>
+    zoomBy(1 / ZOOM_STEP)
+  );
+  canvas.addEventListener(
+    'wheel',
+    (event) => {
+      event.preventDefault();
+      zoomBy(Math.exp(-event.deltaY * 0.0015), at(event));
+    },
+    { passive: false }
+  );
   canvas.addEventListener('pointerdown', (event) => {
-    if (state.view !== '3d') return;
-
-    drag = { x: event.clientX, y: event.clientY };
+    drag = { x: event.clientX, y: event.clientY, moved: false };
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
     if (drag) {
-      turn((event.clientX - drag.x) * 0.01, (event.clientY - drag.y) * 0.005);
-      drag = { x: event.clientX, y: event.clientY };
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+
+      if (!drag.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
+
+      if (state.view === '3d') turn(dx * 0.01, dy * 0.005);
+      else {
+        state.zoom = {
+          ...state.zoom,
+          x: state.zoom.x + dx,
+          y: state.zoom.y + dy
+        };
+        schedule();
+      }
+
+      drag = { x: event.clientX, y: event.clientY, moved: true };
 
       return;
     }
 
     const loaded = state.loaded;
+    const place = state.pick?.(at(event)) ?? null;
 
-    if (state.view !== '2d' || !loaded) return;
+    state.hover = place;
+    schedule();
 
-    // Where the pointer is, back through the 2D map's placement
-    const rect = canvas.getBoundingClientRect();
-    const { scale, left, top } = fit2d(loaded.grid, rect);
-    const row =
-      (event.clientY - rect.top - top) / (loaded.grid.cellSize.y * scale) - 0.5;
-    const column =
-      (event.clientX - rect.left - left) / (loaded.grid.cellSize.x * scale) -
-      0.5;
-    const cell = { row: Math.round(row), column: Math.round(column) };
-
-    if (
-      cell.row < 0 ||
-      cell.column < 0 ||
-      cell.row >= loaded.grid.rows ||
-      cell.column >= loaded.grid.columns
-    ) {
-      pointer.textContent = 'Point at the map to read a place.';
+    if (!loaded || !place) {
+      pointer.textContent = hint();
 
       return;
     }
 
-    pointer.textContent = `${coordinates(siteCoordinates(loaded.site, { row, column }))} · ${metres(gridValueAt(loaded.grid, cell.row, cell.column))}`;
+    pointer.textContent = `${coordinates(siteCoordinates(loaded.site, place))} · ${metres(gridValueAt(loaded.grid, Math.round(place.row), Math.round(place.column)))}`;
+  });
+  canvas.addEventListener('pointerleave', () => {
+    state.hover = null;
+    pointer.textContent = hint();
+    schedule();
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    const place = drag && !drag.moved ? state.pick?.(at(event)) : null;
+
+    drag = null;
+
+    if (place) {
+      state.selected = place;
+      update();
+    }
+  });
+  canvas.addEventListener('keydown', (event) => {
+    const loaded = state.loaded;
+    const move = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1]
+    }[event.key];
+
+    if (!loaded || !move || !state.selected) return;
+
+    event.preventDefault();
+
+    // A grid square, in full grid cells
+    const { step } = gridLines(loaded);
+
+    state.selected = {
+      row: Math.min(
+        loaded.grid.rows - 1,
+        Math.max(0, state.selected.row + move[0]! * step.row * loaded.factor)
+      ),
+      column: Math.min(
+        loaded.grid.columns - 1,
+        Math.max(
+          0,
+          state.selected.column + move[1]! * step.column * loaded.factor
+        )
+      )
+    };
+    update();
   });
 
   const endDrag = () => {
     drag = null;
   };
 
-  canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
   new ResizeObserver(schedule).observe(canvas);
 };

@@ -9,12 +9,17 @@ import {
 import type { Radians } from '@interstellar-tools/types';
 
 import {
+  barycentric,
+  fromMesh,
   linesBetween,
   makeProjector,
-  markerArea,
+  sectionArea,
   toMesh,
+  unzoomPoint,
+  zoomPoint,
   type CameraType,
-  type GridLinesType
+  type GridLinesType,
+  type ZoomType
 } from './terrain-math';
 
 export type TerrainColorsType = {
@@ -76,8 +81,29 @@ const drawMarker = (
   context.fillText(name, x, y - lead - 13);
   context.restore();
 };
-/** How strongly a marked place's area is tinted. */
-const AREA_ALPHA = 0.25;
+
+/**
+ * A section to highlight: a marked place's, the selected one, or the one
+ * under the pointer, `size` × `size` grid squares round `position`.
+ */
+export type SectionDrawType = {
+  position: GridPositionInterface;
+  size: number;
+  style: 'marked' | 'selected' | 'hover';
+};
+
+/** Where a point on the canvas falls on the full grid, or null off the terrain. */
+export type PickType = (point: {
+  x: number;
+  y: number;
+}) => GridPositionInterface | null;
+
+/** Each kind of section's colour, and how strongly it tints the ground, in %. */
+const SECTION_STYLES = {
+  marked: { color: 'marker', tint: 25 },
+  selected: { color: 'indexContour', tint: 25 },
+  hover: { color: 'text', tint: 12 }
+} as const;
 
 /** A line on the mesh: from (row, column) to (row, column). */
 type MeshLineType = [number, number, number, number];
@@ -95,16 +121,19 @@ export type Draw3dOptionsType = {
   levels: number[];
   interval: number;
   markers: MarkerType[];
+  sections: SectionDrawType[];
+  zoom: ZoomType;
   colors: TerrainColorsType;
 };
 
 /**
  * Draws the terrain as a 3D mesh, painted far to near, so nearer ground
- * hides what is behind it, contour lines with it.
+ * hides what is behind it, contour lines and sections with it.
  *
  * @param {CanvasRenderingContext2D} context - The canvas's context, in CSS pixels.
  * @param {{ width: number, height: number }} size - The canvas's size, in CSS pixels.
  * @param {Draw3dOptionsType} options - What to draw.
+ * @returns {PickType} Where a point on the canvas falls on the terrain as drawn: the nearest ground there.
  */
 export const drawTerrain3d = (
   context: CanvasRenderingContext2D,
@@ -120,14 +149,27 @@ export const drawTerrain3d = (
     levels,
     interval,
     markers,
+    sections,
+    zoom,
     colors
   }: Draw3dOptionsType
-): void => {
-  const areaFill = `color-mix(in srgb, ${colors.marker} ${AREA_ALPHA * 100}%, ${colors.background})`;
-  const areas = markers.map(({ position }) =>
-    markerArea(toMesh(position, factor), lines, mesh)
-  );
-  const project = makeProjector(grid, range, camera, size);
+): PickType => {
+  const areas = sections.map(({ position, size: across, style }) => {
+    const { color, tint } = SECTION_STYLES[style];
+
+    return {
+      ...sectionArea(toMesh(position, factor), lines, mesh, across),
+      // Mixed, not see-through: overlapping see-through pieces show seams
+      fill: `color-mix(in srgb, ${colors[color]} ${tint}%, ${colors.background})`,
+      line: colors[color]
+    };
+  });
+  const fitted = makeProjector(grid, range, camera, size);
+  const project = (position: GridPositionInterface, z: number) => {
+    const point = fitted(position, z);
+
+    return { ...zoomPoint(point, size, zoom), depth: point.depth };
+  };
   // A mesh cell's centre, as a position on the full grid
   const offset = (factor - 1) / 2;
   const meshPoint = (row: number, column: number) =>
@@ -230,10 +272,10 @@ export const drawTerrain3d = (
 
       context.stroke();
     };
-    const outlines: MeshLineType[] = [];
-    // A square wholly in an area is filled with it, edge to edge, as a
+    const outlines: { line: string; drawn: MeshLineType[] }[] = [];
+    // A square wholly in a section is filled with it, edge to edge, as a
     // square's smoothed edges would otherwise show a seam over its neighbour
-    const inArea = areas.some(
+    const whole = areas.findLast(
       (a) =>
         row >= a.row0 &&
         row + 1 <= a.row1 &&
@@ -241,11 +283,11 @@ export const drawTerrain3d = (
         column + 1 <= a.column1
     );
 
-    context.fillStyle = inArea ? areaFill : colors.background;
+    context.fillStyle = whole ? whole.fill : colors.background;
     context.fill();
 
-    if (inArea) {
-      context.strokeStyle = areaFill;
+    if (whole) {
+      context.strokeStyle = whole.fill;
       context.lineWidth = 1;
       context.stroke();
     }
@@ -272,24 +314,28 @@ export const drawTerrain3d = (
       }
 
       context.closePath();
-      // Mixed, not see-through, and outlined in the same colour: otherwise
-      // the pieces' smoothed edges show the dark ground between them
-      context.fillStyle = areaFill;
-      context.strokeStyle = areaFill;
+      // Outlined in the same colour, so the pieces' smoothed edges don't show
+      // the dark ground between them
+      context.fillStyle = area.fill;
+      context.strokeStyle = area.fill;
       context.lineWidth = 1;
       context.fill();
       context.stroke();
 
+      const drawn: MeshLineType[] = [];
+
       for (const edge of [area.row0, area.row1]) {
         if (edge >= row && edge <= row + 1)
-          outlines.push([edge, left, edge, right]);
+          drawn.push([edge, left, edge, right]);
       }
 
       for (const edge of [area.column0, area.column1]) {
         if (edge >= column && edge <= column + 1) {
-          outlines.push([top, edge, bottom, edge]);
+          drawn.push([top, edge, bottom, edge]);
         }
       }
+
+      if (drawn.length) outlines.push({ line: area.line, drawn });
     }
 
     if (showGrid) {
@@ -319,10 +365,10 @@ export const drawTerrain3d = (
       ]);
     }
 
-    if (outlines.length) {
-      context.strokeStyle = colors.marker;
+    for (const { line, drawn } of outlines) {
+      context.strokeStyle = line;
       context.lineWidth = 1.5;
-      strokeLines(outlines);
+      strokeLines(drawn);
     }
 
     for (const { level, ends } of bySquare.get(index) ?? []) {
@@ -344,6 +390,55 @@ export const drawTerrain3d = (
       drawMarker(context, x, y, name, colors);
     }
   }
+
+  return (point) => {
+    // The nearest square under the point: the last painted
+    for (let i = squares.length - 1; i >= 0; i--) {
+      const { index } = squares[i]!;
+      const nw = points[index]!;
+      const ne = points[index + 1]!;
+      const se = points[index + mesh.columns + 1]!;
+      const sw = points[index + mesh.columns]!;
+
+      // Its two triangles, with their corners' places in the square
+      for (const [corners, places] of [
+        [
+          [nw, ne, se],
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1]
+          ]
+        ],
+        [
+          [nw, se, sw],
+          [
+            [0, 0],
+            [1, 1],
+            [0, 1]
+          ]
+        ]
+      ] as const) {
+        const weights = barycentric(point, [...corners]);
+
+        if (!weights) continue;
+
+        const [u, v] = [0, 1].map((axis) =>
+          weights.reduce((sum, w, k) => sum + w * places[k]![axis]!, 0)
+        );
+
+        return fromMesh(
+          {
+            row: Math.floor(index / mesh.columns) + v!,
+            column: (index % mesh.columns) + u!
+          },
+          factor
+        );
+      }
+    }
+
+    return null;
+  };
 };
 
 export type Draw2dOptionsType = {
@@ -358,6 +453,8 @@ export type Draw2dOptionsType = {
   levels: number[];
   interval: number;
   markers: MarkerType[];
+  sections: SectionDrawType[];
+  zoom: ZoomType;
   colors: TerrainColorsType;
 };
 
@@ -441,11 +538,12 @@ const scaleBarLength = (metres: number) => {
 
 /**
  * Draws the terrain as a 2D map: shaded relief, contour lines (every fifth
- * bolder), grid lines, the markers and a scale bar.
+ * bolder), grid lines, sections, the markers and a scale bar.
  *
  * @param {CanvasRenderingContext2D} context - The canvas's context, in CSS pixels.
  * @param {{ width: number, height: number }} size - The canvas's size, in CSS pixels.
  * @param {Draw2dOptionsType} options - What to draw.
+ * @returns {PickType} Where a point on the canvas falls on the map.
  */
 export const drawTerrain2d = (
   context: CanvasRenderingContext2D,
@@ -460,25 +558,33 @@ export const drawTerrain2d = (
     levels,
     interval,
     markers,
+    sections,
+    zoom,
     colors
   }: Draw2dOptionsType
-): void => {
+): PickType => {
   const { scale, left, top } = fit2d(grid, size);
   // A grid position's place on the canvas: cells' centres are half a cell in
-  const toCanvas = ({ row, column }: GridPositionInterface) => ({
-    x: left + (column + 0.5) * grid.cellSize.x * scale,
-    y: top + (row + 0.5) * grid.cellSize.y * scale
-  });
+  const toCanvas = ({ row, column }: GridPositionInterface) =>
+    zoomPoint(
+      {
+        x: left + (column + 0.5) * grid.cellSize.x * scale,
+        y: top + (row + 0.5) * grid.cellSize.y * scale
+      },
+      size,
+      zoom
+    );
+  const corner = zoomPoint({ x: left, y: top }, size, zoom);
 
   context.fillStyle = colors.background;
   context.fillRect(0, 0, size.width, size.height);
   context.imageSmoothingEnabled = true;
   context.drawImage(
     relief,
-    left,
-    top,
-    grid.columns * grid.cellSize.x * scale,
-    grid.rows * grid.cellSize.y * scale
+    corner.x,
+    corner.y,
+    grid.columns * grid.cellSize.x * scale * zoom.zoom,
+    grid.rows * grid.cellSize.y * scale * zoom.zoom
   );
   context.lineJoin = 'round';
 
@@ -501,13 +607,11 @@ export const drawTerrain2d = (
     context.stroke();
   }
 
-  // A mesh row or column's place on the full grid
-  const fromMesh = (at: number) => at * factor + (factor - 1) / 2;
-  const first = toCanvas({ row: fromMesh(0), column: fromMesh(0) });
-  const last = toCanvas({
-    row: fromMesh(mesh.rows - 1),
-    column: fromMesh(mesh.columns - 1)
-  });
+  // A mesh row and column's place on the canvas
+  const meshToCanvas = (row: number, column: number) =>
+    toCanvas(fromMesh({ row, column }, factor));
+  const first = meshToCanvas(0, 0);
+  const last = meshToCanvas(mesh.rows - 1, mesh.columns - 1);
 
   if (showGrid) {
     context.strokeStyle = colors.grid;
@@ -521,7 +625,7 @@ export const drawTerrain2d = (
       0,
       mesh.rows - 1
     )) {
-      const { y } = toCanvas({ row: fromMesh(at), column: 0 });
+      const { y } = meshToCanvas(at, 0);
 
       context.moveTo(first.x, y);
       context.lineTo(last.x, y);
@@ -533,7 +637,7 @@ export const drawTerrain2d = (
       0,
       mesh.columns - 1
     )) {
-      const { x } = toCanvas({ row: 0, column: fromMesh(at) });
+      const { x } = meshToCanvas(0, at);
 
       context.moveTo(x, first.y);
       context.lineTo(x, last.y);
@@ -542,40 +646,30 @@ export const drawTerrain2d = (
     context.stroke();
   }
 
+  for (const { position, size: across, style } of sections) {
+    const { color, tint } = SECTION_STYLES[style];
+    const area = sectionArea(toMesh(position, factor), lines, mesh, across);
+    const from = meshToCanvas(area.row0, area.column0);
+    const to = meshToCanvas(area.row1, area.column1);
+
+    context.fillStyle = colors[color];
+    context.globalAlpha = tint / 100;
+    context.fillRect(from.x, from.y, to.x - from.x, to.y - from.y);
+    context.globalAlpha = 1;
+    context.strokeStyle = colors[color];
+    context.lineWidth = 1.5;
+    context.strokeRect(from.x, from.y, to.x - from.x, to.y - from.y);
+  }
+
   for (const { name, position } of markers) {
-    const area = markerArea(toMesh(position, factor), lines, mesh);
-    const corner = toCanvas({
-      row: fromMesh(area.row0),
-      column: fromMesh(area.column0)
-    });
-    const across = toCanvas({
-      row: fromMesh(area.row1),
-      column: fromMesh(area.column1)
-    });
     const { x, y } = toCanvas(position);
 
-    context.fillStyle = colors.marker;
-    context.globalAlpha = AREA_ALPHA;
-    context.fillRect(
-      corner.x,
-      corner.y,
-      across.x - corner.x,
-      across.y - corner.y
-    );
-    context.globalAlpha = 1;
-    context.strokeStyle = colors.marker;
-    context.lineWidth = 1.5;
-    context.strokeRect(
-      corner.x,
-      corner.y,
-      across.x - corner.x,
-      across.y - corner.y
-    );
     drawMarker(context, x, y, name, colors);
   }
 
-  // Scale bar, bottom left
-  const length = scaleBarLength(grid.columns * grid.cellSize.x);
+  // Scale bar, bottom left, for the length on show
+  const shown = scale * zoom.zoom;
+  const length = scaleBarLength((grid.columns * grid.cellSize.x) / zoom.zoom);
   const barX = left;
   const barY = top + grid.rows * grid.cellSize.y * scale + 16;
 
@@ -585,15 +679,28 @@ export const drawTerrain2d = (
   context.beginPath();
   context.moveTo(barX, barY - 4);
   context.lineTo(barX, barY);
-  context.lineTo(barX + length * scale, barY);
-  context.lineTo(barX + length * scale, barY - 4);
+  context.lineTo(barX + length * shown, barY);
+  context.lineTo(barX + length * shown, barY - 4);
   context.stroke();
   context.font = colors.font;
   context.textAlign = 'left';
   context.textBaseline = 'middle';
   context.fillText(
     length >= 1000 ? `${length / 1000} km` : `${length} m`,
-    barX + length * scale + 8,
+    barX + length * shown + 8,
     barY - 2
   );
+
+  return (point) => {
+    const { x, y } = unzoomPoint(point, size, zoom);
+    const row = (y - top) / (grid.cellSize.y * scale) - 0.5;
+    const column = (x - left) / (grid.cellSize.x * scale) - 0.5;
+
+    return row < -0.5 ||
+      column < -0.5 ||
+      row > grid.rows - 0.5 ||
+      column > grid.columns - 0.5
+      ? null
+      : { row, column };
+  };
 };

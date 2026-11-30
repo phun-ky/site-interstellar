@@ -6,12 +6,19 @@ import { describe, test } from 'node:test';
 import {
   autoExaggeration,
   downsample,
+  barycentric,
+  fromMesh,
   linesBetween,
   makeProjector,
-  markerArea,
+  NO_ZOOM,
+  sectionArea,
+  subGrid,
   niceInterval,
   terrainStats,
-  toMesh
+  toMesh,
+  unzoomPoint,
+  zoomAbout,
+  zoomPoint
 } from '../terrain-math';
 
 const close = (a: number, b: number, eps = 1e-9) =>
@@ -176,16 +183,16 @@ describe('linesBetween', () => {
   });
 });
 
-describe('markerArea', () => {
+describe('sectionArea', () => {
   const mesh = { rows: 64, columns: 64 };
 
-  test('is 4 × 4 grid squares, centred on the place when the grid goes through it', () => {
+  test('is size × size grid squares, centred on the place when the grid goes through it', () => {
     const lines = {
       origin: { row: 31.5, column: 20 },
       step: { row: 3, column: 2.5 }
     };
 
-    assert.deepEqual(markerArea({ row: 31.5, column: 20 }, lines, mesh), {
+    assert.deepEqual(sectionArea({ row: 31.5, column: 20 }, lines, mesh, 4), {
       row0: 25.5,
       row1: 37.5,
       column0: 15,
@@ -193,17 +200,30 @@ describe('markerArea', () => {
     });
   });
 
-  test('is centred on the nearest crossing otherwise', () => {
+  test('centres an even size on the nearest crossing, an odd one on the square', () => {
     const lines = {
       origin: { row: 0, column: 0 },
       step: { row: 4, column: 4 }
     };
 
     // 31.5 is nearest 32, and 9 nearest 8
-    assert.deepEqual(markerArea({ row: 31.5, column: 9 }, lines, mesh), {
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 4), {
       row0: 24,
       row1: 40,
       column0: 0,
+      column1: 16
+    });
+    // 31.5 is in the square from 28 to 32, and 9 in the one from 8 to 12
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 1), {
+      row0: 28,
+      row1: 32,
+      column0: 8,
+      column1: 12
+    });
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 3), {
+      row0: 24,
+      row1: 36,
+      column0: 4,
       column1: 16
     });
   });
@@ -214,11 +234,92 @@ describe('markerArea', () => {
       step: { row: 8, column: 8 }
     };
 
-    assert.deepEqual(markerArea({ row: 0, column: 63 }, lines, mesh), {
+    assert.deepEqual(sectionArea({ row: 0, column: 63 }, lines, mesh, 4), {
       row0: 0,
       row1: 16,
       column0: 48,
       column1: 63
     });
+  });
+});
+
+describe('fromMesh', () => {
+  test('undoes toMesh', () => {
+    assert.deepEqual(fromMesh(toMesh({ row: 13.5, column: 7 }, 4), 4), {
+      row: 13.5,
+      column: 7
+    });
+  });
+});
+
+describe('subGrid', () => {
+  test('takes the cells whose centres are in the section', () => {
+    const part = subGrid(
+      grid(
+        4,
+        4,
+        Array.from({ length: 16 }, (_, i) => i)
+      ),
+      { row0: 0.5, row1: 2, column0: -1, column1: 1.5 }
+    );
+
+    assert.equal(part.rows, 2);
+    assert.equal(part.columns, 2);
+    assert.deepEqual([...part.values], [4, 5, 8, 9]);
+  });
+});
+
+describe('barycentric', () => {
+  const triangle = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 0, y: 10 }
+  ];
+
+  test('weighs the corners of a point inside', () => {
+    const [a, b, c] = barycentric({ x: 2, y: 3 }, triangle)!;
+
+    close(a, 0.5);
+    close(b, 0.2);
+    close(c, 0.3);
+  });
+
+  test('is null outside, and for a flat triangle', () => {
+    assert.equal(barycentric({ x: 8, y: 8 }, triangle), null);
+    assert.equal(
+      barycentric({ x: 1, y: 1 }, [
+        { x: 0, y: 0 },
+        { x: 1, y: 1 },
+        { x: 2, y: 2 }
+      ]),
+      null
+    );
+  });
+});
+
+describe('zoomAbout', () => {
+  const size = { width: 200, height: 100 };
+
+  test('keeps the point it zooms about in place, and undoes with unzoomPoint', () => {
+    const at = { x: 150, y: 20 };
+    const before = unzoomPoint(at, size, NO_ZOOM);
+    const view = zoomAbout(NO_ZOOM, size, at, 3);
+    const after = zoomPoint(before, size, view);
+
+    assert.equal(view.zoom, 3);
+    close(after.x, at.x);
+    close(after.y, at.y);
+
+    const back = unzoomPoint(zoomPoint({ x: 7, y: 9 }, size, view), size, view);
+
+    close(back.x, 7);
+    close(back.y, 9);
+  });
+
+  test('stops between no zoom, centred again, and 16 times', () => {
+    const view = zoomAbout(NO_ZOOM, size, { x: 0, y: 0 }, 100);
+
+    assert.equal(view.zoom, 16);
+    assert.deepEqual(zoomAbout(view, size, { x: 0, y: 0 }, 0.01), NO_ZOOM);
   });
 });

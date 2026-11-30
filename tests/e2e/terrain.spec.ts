@@ -170,6 +170,92 @@ test.describe('on a desktop', () => {
     expect((await readCanvas(page)).sum).not.toBe(map.sum);
   });
 
+  test('zooms with the buttons and the wheel, and Reset view undoes it', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const start = await readCanvas(page);
+
+    await page.locator('#terrainZoomIn').click();
+    await nextFrames(page);
+
+    const zoomed = await readCanvas(page);
+
+    expect(zoomed.sum).not.toBe(start.sum);
+
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    await page.mouse.move(canvas!.x + 100, canvas!.y + 100);
+    await page.mouse.wheel(0, -300);
+    await page.mouse.move(0, 0);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(zoomed.sum);
+
+    await page.locator('#terrainReset').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).toBe(start.sum);
+  });
+
+  test('highlights the section under the pointer, and a click selects it', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const section = page.locator('#terrainSection');
+
+    // The landing site's section is selected to begin with
+    await expect(section).toContainText('Size');
+    await expect(section).toContainText('18.4');
+
+    const centre = await section
+      .locator('div', { hasText: 'Centre' })
+      .textContent();
+    const before = await readCanvas(page);
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+    const x = canvas!.x + canvas!.width * 0.4;
+    const y = canvas!.y + canvas!.height * 0.45;
+
+    await page.mouse.move(x, y);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+    await expect(page.locator('#terrainPointer')).toHaveText(
+      /^18\.\d{4}° N, 77\.\d{4}° E · -\d,\d{3}(\.\d)? m$/
+    );
+
+    await page.mouse.click(x, y);
+    await expect(section.locator('div', { hasText: 'Centre' })).not.toHaveText(
+      centre!
+    );
+
+    // A bigger section is bigger on the ground
+    const size = await section
+      .locator('div', { hasText: 'Size' })
+      .textContent();
+
+    await page.locator('#terrainSectionSize').selectOption('8');
+    await expect(section.locator('div', { hasText: 'Size' })).not.toHaveText(
+      size!
+    );
+  });
+
+  test('the arrow keys move the selected section a grid square', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const centre = page
+      .locator('#terrainSection div', { hasText: 'Centre' })
+      .locator('dd');
+    const before = await centre.textContent();
+
+    await page.locator('#terrainCanvas').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(centre).not.toHaveText(before!);
+    await page.keyboard.press('ArrowLeft');
+    await expect(centre).toHaveText(before!);
+  });
+
   test('has no accessibility violations', async ({ page }) => {
     await openTerrain(page);
 
