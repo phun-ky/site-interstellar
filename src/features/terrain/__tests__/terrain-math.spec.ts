@@ -6,10 +6,12 @@ import { describe, test } from 'node:test';
 import {
   autoExaggeration,
   downsample,
+  linesBetween,
   makeProjector,
   markerArea,
   niceInterval,
-  terrainStats
+  terrainStats,
+  toMesh
 } from '../terrain-math';
 
 const close = (a: number, b: number, eps = 1e-9) =>
@@ -156,29 +158,63 @@ describe('autoExaggeration', () => {
   });
 });
 
+describe('toMesh', () => {
+  test('puts a mesh cell’s centre on its row and column', () => {
+    // Mesh cell 3 of factor 4 covers full cells 12 to 15, centred on 13.5
+    assert.deepEqual(toMesh({ row: 13.5, column: 1.5 }, 4), {
+      row: 3,
+      column: 0
+    });
+  });
+});
+
+describe('linesBetween', () => {
+  test('gives the lines in a range, ends included, either side of the origin', () => {
+    assert.deepEqual(linesBetween(10, 4, 0, 18), [2, 6, 10, 14, 18]);
+    assert.deepEqual(linesBetween(10, 4, 3, 5), []);
+    assert.deepEqual(linesBetween(0.5, 2.5, 0, 6), [0.5, 3, 5.5]);
+  });
+});
+
 describe('markerArea', () => {
   const mesh = { rows: 64, columns: 64 };
 
-  test('is 4 × 4 grid squares, centred on the nearest crossing', () => {
-    // Full position 127.5 is mesh position 31.5, rounded to crossing 32;
-    // 20 is mesh position 4.625, nearest crossing 5
-    assert.deepEqual(markerArea({ row: 127.5, column: 20 }, 4, 1, mesh), {
-      row0: 30,
-      row1: 34,
-      column0: 3,
-      column1: 7
+  test('is 4 × 4 grid squares, centred on the place when the grid goes through it', () => {
+    const lines = {
+      origin: { row: 31.5, column: 20 },
+      step: { row: 3, column: 2.5 }
+    };
+
+    assert.deepEqual(markerArea({ row: 31.5, column: 20 }, lines, mesh), {
+      row0: 25.5,
+      row1: 37.5,
+      column0: 15,
+      column1: 25
     });
-    // Grid squares of 4 mesh squares: the crossing at mesh 32 is nearest
-    assert.deepEqual(markerArea({ row: 127.5, column: 127.5 }, 4, 4, mesh), {
+  });
+
+  test('is centred on the nearest crossing otherwise', () => {
+    const lines = {
+      origin: { row: 0, column: 0 },
+      step: { row: 4, column: 4 }
+    };
+
+    // 31.5 is nearest 32, and 9 nearest 8
+    assert.deepEqual(markerArea({ row: 31.5, column: 9 }, lines, mesh), {
       row0: 24,
       row1: 40,
-      column0: 24,
-      column1: 40
+      column0: 0,
+      column1: 16
     });
   });
 
   test('is cut at the mesh’s edges', () => {
-    assert.deepEqual(markerArea({ row: 0, column: 255 }, 4, 8, mesh), {
+    const lines = {
+      origin: { row: 0, column: 0 },
+      step: { row: 8, column: 8 }
+    };
+
+    assert.deepEqual(markerArea({ row: 0, column: 63 }, lines, mesh), {
       row0: 0,
       row1: 16,
       column0: 48,

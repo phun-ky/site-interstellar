@@ -24,7 +24,9 @@ import {
   downsample,
   niceInterval,
   terrainStats,
+  toMesh,
   type CameraType,
+  type GridLinesType,
   type TerrainStatsType
 } from './terrain-math';
 
@@ -35,8 +37,10 @@ const MIN_PITCH = 10 * DEG;
 const MAX_PITCH = 89 * DEG;
 const TURN_STEP = 15 * DEG;
 const TILT_STEP = 5 * DEG;
-/** Grid sizes offered, in mesh squares: from every mesh square to 8 × 8. */
-const GRID_SIZES = [1, 2, 4, 8];
+/** Grid sizes offered, in m: the round ones that fit the plot. */
+const GRID_SIZES = [
+  10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000
+];
 const INTERVALS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
 const DEFAULT_CAMERA = { yaw: -30 * DEG, pitch: 35 * DEG };
 const number = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
@@ -72,8 +76,8 @@ const state = {
   view: '3d' as '3d' | '2d',
   camera: { ...DEFAULT_CAMERA, exaggeration: 1 } as CameraType,
   showGrid: true,
-  /** Mesh squares to a grid square. */
-  gridSize: 1,
+  /** Grid size, in m; 0 is the automatic size. */
+  gridSize: 0,
   showContours: true,
   /** 0 is the automatic interval. */
   interval: 0,
@@ -283,6 +287,23 @@ const toRgb = (hex: string): [number, number, number] => {
 };
 const currentInterval = (loaded: LoadedType) =>
   state.interval || niceInterval(loaded.stats.max - loaded.stats.min);
+const currentGridSize = (loaded: LoadedType) =>
+  state.gridSize || niceInterval(loaded.stats.width, 20);
+/**
+ * The grid lines, the grid size apart on the ground. They go through the
+ * first marked place, so its area is centred on it, or the plot's centre.
+ */
+const gridLines = (loaded: LoadedType): GridLinesType => {
+  const { mesh, factor, markers } = loaded;
+  const size = currentGridSize(loaded);
+
+  return {
+    origin: markers[0]
+      ? toMesh(markers[0].position, factor)
+      : { row: (mesh.rows - 1) / 2, column: (mesh.columns - 1) / 2 },
+    step: { row: size / mesh.cellSize.y, column: size / mesh.cellSize.x }
+  };
+};
 const render = (): void => {
   state.frame = 0;
 
@@ -321,7 +342,7 @@ const render = (): void => {
       range: loaded.stats,
       camera: state.camera,
       showGrid: state.showGrid,
-      gridSize: state.gridSize,
+      lines: gridLines(loaded),
       levels,
       interval,
       markers: loaded.markers,
@@ -335,7 +356,7 @@ const render = (): void => {
       mesh: loaded.mesh,
       factor: loaded.factor,
       showGrid: state.showGrid,
-      gridSize: state.gridSize,
+      lines: gridLines(loaded),
       levels,
       interval,
       markers: loaded.markers,
@@ -391,7 +412,7 @@ const update = (): void => {
   schedule();
 };
 /** Fills the interval menu and the info column for a newly loaded site. */
-const describe = ({ site, stats, grid, mesh, markers }: LoadedType): void => {
+const describe = ({ site, stats, grid, markers }: LoadedType): void => {
   const interval = byId<HTMLSelectElement>('terrainInterval');
   const gridSize = byId<HTMLSelectElement>('terrainGridSize');
   const relief = stats.max - stats.min;
@@ -416,13 +437,13 @@ const describe = ({ site, stats, grid, mesh, markers }: LoadedType): void => {
     )
   );
   interval.value = '0';
-  // In m on the ground, as the mesh's squares are
   gridSize.replaceChildren(
-    ...GRID_SIZES.map(
-      (size) => new Option(distance(mesh.cellSize.x * size), String(size))
-    )
+    new Option(`Auto (${distance(niceInterval(stats.width, 20))})`, '0'),
+    ...GRID_SIZES.filter(
+      (v) => stats.width / v >= 4 && stats.width / v <= 80
+    ).map((v) => new Option(distance(v), String(v)))
   );
-  gridSize.value = String(state.gridSize);
+  gridSize.value = '0';
   byId('terrainKind').textContent = `Terrain scan · ${site.kind}`;
   byId('terrainTitle').textContent = site.name;
   facts.replaceChildren(
@@ -503,6 +524,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     };
     state.camera = { ...DEFAULT_CAMERA, exaggeration: autoExaggeration(stats) };
     state.interval = 0;
+    state.gridSize = 0;
     describe(state.loaded);
     status.textContent = '';
     update();

@@ -54,31 +54,76 @@ export const downsample = (
 };
 
 /**
- * The highlighted area round a marked place: 4 × 4 grid squares, centred on
- * the crossing of grid lines nearest it, kept on the mesh.
+ * Grid lines, in the 3D view's mesh rows and columns: through `origin`,
+ * `step` apart, so a step is the same distance on the ground both ways.
+ */
+export type GridLinesType = {
+  origin: GridPositionInterface;
+  step: { row: number; column: number };
+};
+
+/** A position on the full grid, in mesh rows and columns (see `downsample`). */
+export const toMesh = (
+  { row, column }: GridPositionInterface,
+  factor: number
+): GridPositionInterface => ({
+  row: (row - (factor - 1) / 2) / factor,
+  column: (column - (factor - 1) / 2) / factor
+});
+
+/**
+ * The lines from `from` to `to`, both included, of a set `step` apart
+ * through `origin`.
  *
- * @param {GridPositionInterface} position - The place, on the full grid.
- * @param {number} factor - Full grid cells to a mesh cell, as in `downsample`.
- * @param {number} gridSize - Mesh squares to a grid square.
+ * @param {number} origin - A line.
+ * @param {number} step - The distance between lines, > 0.
+ * @param {number} from - The first place to look.
+ * @param {number} to - The last place to look.
+ * @returns {number[]} The lines, in order.
+ */
+export const linesBetween = (
+  origin: number,
+  step: number,
+  from: number,
+  to: number
+): number[] => {
+  const lines: number[] = [];
+
+  for (
+    let k = Math.ceil((from - origin) / step);
+    origin + k * step <= to;
+    k++
+  ) {
+    lines.push(origin + k * step);
+  }
+
+  return lines;
+};
+
+/**
+ * The highlighted area round a marked place: 4 × 4 grid squares, centred on
+ * the crossing of grid lines nearest it, cut at the mesh's edges.
+ *
+ * @param {GridPositionInterface} position - The place, in mesh rows and columns.
+ * @param {GridLinesType} lines - The grid lines.
  * @param {{ rows: number, columns: number }} mesh - The mesh's size.
- * @returns {{ row0: number, row1: number, column0: number, column1: number }} The area's edges, as mesh rows and columns.
+ * @returns {{ row0: number, row1: number, column0: number, column1: number }} The area's edges, in mesh rows and columns.
  */
 export const markerArea = (
-  { row, column }: GridPositionInterface,
-  factor: number,
-  gridSize: number,
+  position: GridPositionInterface,
+  { origin, step }: GridLinesType,
   mesh: { rows: number; columns: number }
 ): { row0: number; row1: number; column0: number; column1: number } => {
-  const span = (value: number, count: number) => {
-    const crossing = Math.round((value - (factor - 1) / 2) / factor / gridSize);
+  const span = (axis: 'row' | 'column', count: number) => {
+    const crossing = Math.round((position[axis] - origin[axis]) / step[axis]);
 
     return [
-      Math.max(0, (crossing - 2) * gridSize),
-      Math.min(count - 1, (crossing + 2) * gridSize)
+      Math.max(0, origin[axis] + (crossing - 2) * step[axis]),
+      Math.min(count - 1, origin[axis] + (crossing + 2) * step[axis])
     ];
   };
-  const [row0, row1] = span(row, mesh.rows);
-  const [column0, column1] = span(column, mesh.columns);
+  const [row0, row1] = span('row', mesh.rows);
+  const [column0, column1] = span('column', mesh.columns);
 
   return { row0: row0!, row1: row1!, column0: column0!, column1: column1! };
 };

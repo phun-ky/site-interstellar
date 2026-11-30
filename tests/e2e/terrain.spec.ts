@@ -142,16 +142,19 @@ test.describe('on a desktop', () => {
 
     const size = page.locator('#terrainGridSize');
 
+    // Auto, then round sizes from about 80 to 4 squares across the 20 km plot
     await expect(size.locator('option')).toHaveText([
-      /^\d+(\.\d)? m$/,
-      /m$/,
-      /km$/,
-      /km$/
+      'Auto (1 km)',
+      '250 m',
+      '500 m',
+      '1 km',
+      '2 km',
+      '2.5 km'
     ]);
 
     const before = await readCanvas(page);
 
-    await size.selectOption('4');
+    await size.selectOption('2000');
     await nextFrames(page);
     expect((await readCanvas(page)).sum).not.toBe(before.sum);
 
@@ -162,7 +165,7 @@ test.describe('on a desktop', () => {
 
     const map = await readCanvas(page);
 
-    await size.selectOption('1');
+    await size.selectOption('500');
     await nextFrames(page);
     expect((await readCanvas(page)).sum).not.toBe(map.sum);
   });
