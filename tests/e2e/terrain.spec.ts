@@ -319,6 +319,26 @@ test.describe('on a desktop', () => {
     expect((await readCanvas(page)).sum).not.toBe(start.sum);
   });
 
+  test('Reset selection goes back to the landing site’s section', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const centre = page
+      .locator('#terrainSection div', { hasText: 'Centre' })
+      .locator('dd');
+    const first = await centre.textContent();
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    await page.mouse.click(
+      canvas!.x + canvas!.width * 0.4,
+      canvas!.y + canvas!.height * 0.45
+    );
+    await expect(centre).not.toHaveText(first!);
+    await page.locator('#terrainSectionReset').click();
+    await expect(centre).toHaveText(first!);
+  });
+
   test('has no accessibility violations', async ({ page }) => {
     await openTerrain(page);
 
@@ -379,6 +399,75 @@ test.describe('from the map', () => {
       await page.locator('#focusClose').click();
       await page.waitForTimeout(1200);
     }
+  });
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+
+  test('pinching zooms, two fingers move it, and neither selects', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    // Real touches, through Chrome, as Playwright has no two-finger gestures
+    const cdp = await page.context().newCDPSession(page);
+    const box = (await page.locator('#terrainCanvas').boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: [number, number][]
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([px, py], id) => ({ x: px, y: py, id }))
+      });
+    const auto = page.locator('#terrainGridSize option').first();
+    const centre = page
+      .locator('#terrainSection div', { hasText: 'Centre' })
+      .locator('dd');
+    const selected = await centre.textContent();
+
+    await expect(auto).toHaveText('Auto (1 km)');
+    await touch('touchStart', [
+      [x - 20, y],
+      [x + 20, y]
+    ]);
+
+    for (const d of [40, 80, 120, 160]) {
+      await touch('touchMove', [
+        [x - d, y],
+        [x + d, y]
+      ]);
+    }
+
+    await touch('touchEnd', []);
+    await expect(auto).not.toHaveText('Auto (1 km)');
+
+    const zoomed = await auto.textContent();
+
+    await nextFrames(page);
+
+    const before = await readCanvas(page);
+
+    await touch('touchStart', [
+      [x - 50, y],
+      [x + 50, y]
+    ]);
+
+    for (const dy of [20, 40, 60]) {
+      await touch('touchMove', [
+        [x - 50, y + dy],
+        [x + 50, y + dy]
+      ]);
+    }
+
+    await touch('touchEnd', []);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+    await expect(auto).toHaveText(zoomed!);
+    await expect(centre).toHaveText(selected!);
   });
 });
 

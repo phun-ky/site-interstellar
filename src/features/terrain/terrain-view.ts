@@ -302,6 +302,7 @@ const createTerrainView = (): HTMLElement => {
     make('dl', '', 'mc-terrain-facts', 'terrainFacts'),
     make('h2', 'Selected section', 'mc-terrain-heading'),
     make('dl', '', 'mc-terrain-facts', 'terrainSection'),
+    button('Reset selection', 'terrainSectionReset'),
     make('h2', 'Key items', 'mc-terrain-heading'),
     make('ul', '', 'mc-terrain-marks', 'terrainMarks'),
     credit
@@ -487,6 +488,15 @@ const middle = ({ row0, row1, column0, column1 }: SectionType) => ({
 const select = (loaded: LoadedType, at: GridPositionInterface): void => {
   state.selected = sectionEdges(loaded, at, state.sectionSize);
 };
+/** Selects the section the page opens on: the first marked place's, or the middle's. */
+const selectFirst = (loaded: LoadedType): void =>
+  select(
+    loaded,
+    loaded.markers[0]?.position ?? {
+      row: (loaded.grid.rows - 1) / 2,
+      column: (loaded.grid.columns - 1) / 2
+    }
+  );
 /** Fills the selected section's figures. */
 const describeSection = (loaded: LoadedType): void => {
   const out = byId('terrainSection');
@@ -677,14 +687,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.gridSize = 0;
     state.zoom = NO_ZOOM;
     state.hover = null;
-    // The first marked place's section is selected to begin with
-    select(
-      state.loaded,
-      markers[0]?.position ?? {
-        row: (grid.rows - 1) / 2,
-        column: (grid.columns - 1) / 2
-      }
-    );
+    selectFirst(state.loaded);
     describe(state.loaded);
     status.textContent = '';
     update();
@@ -806,6 +809,12 @@ const wire = (root: HTMLElement): void => {
   byIdIn(root, 'terrainZoomIn').addEventListener('click', () =>
     zoomBy(ZOOM_STEP)
   );
+  byIdIn(root, 'terrainSectionReset').addEventListener('click', () => {
+    if (!state.loaded) return;
+
+    selectFirst(state.loaded);
+    update();
+  });
   byIdIn(root, 'terrainZoomOut').addEventListener('click', () =>
     zoomBy(1 / ZOOM_STEP)
   );
@@ -819,7 +828,38 @@ const wire = (root: HTMLElement): void => {
   );
   // A right or middle drag moves the view, so its menu is in the way
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  // Fingers down, by pointer, for pinching and two-finger moving
+  const fingers = new Map<number, { x: number; y: number }>();
+
+  let pinch: { middle: { x: number; y: number }; distance: number } | null =
+    null;
+
+  const twoFingers = () => {
+    const [a, b] = [...fingers.values()];
+
+    return {
+      middle: { x: (a!.x + b!.x) / 2, y: (a!.y + b!.y) / 2 },
+      distance: Math.hypot(a!.x - b!.x, a!.y - b!.y)
+    };
+  };
+  const lift = (event: PointerEvent) => {
+    fingers.delete(event.pointerId);
+
+    if (fingers.size < 2) pinch = null;
+  };
+
   canvas.addEventListener('pointerdown', (event) => {
+    fingers.set(event.pointerId, at(event));
+
+    // A second finger starts a pinch, and ends any drag: it won't select
+    if (fingers.size >= 2) {
+      drag = null;
+      pinch = twoFingers();
+
+      return;
+    }
+
     drag = {
       x: event.clientX,
       y: event.clientY,
@@ -833,6 +873,30 @@ const wire = (root: HTMLElement): void => {
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, at(event));
+
+    if (pinch && fingers.size >= 2) {
+      const next = twoFingers();
+      const size = { width: canvas.clientWidth, height: canvas.clientHeight };
+      // Zoom about where the fingers were, then follow them
+      const zoomed = zoomAbout(
+        state.zoom,
+        size,
+        pinch.middle,
+        pinch.distance > 0 ? next.distance / pinch.distance : 1
+      );
+
+      state.zoom = {
+        ...zoomed,
+        x: zoomed.x + next.middle.x - pinch.middle.x,
+        y: zoomed.y + next.middle.y - pinch.middle.y
+      };
+      pinch = next;
+      update();
+
+      return;
+    }
+
     if (drag) {
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
@@ -870,6 +934,7 @@ const wire = (root: HTMLElement): void => {
     const place = drag && !drag.moved ? state.pick?.(at(event)) : null;
 
     drag = null;
+    lift(event);
 
     if (place && state.loaded) {
       select(state.loaded, place);
@@ -913,11 +978,10 @@ const wire = (root: HTMLElement): void => {
     update();
   });
 
-  const endDrag = () => {
+  canvas.addEventListener('pointercancel', (event) => {
     drag = null;
-  };
-
-  canvas.addEventListener('pointercancel', endDrag);
+    lift(event);
+  });
   new ResizeObserver(schedule).observe(canvas);
 };
 
