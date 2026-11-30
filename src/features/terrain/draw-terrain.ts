@@ -13,12 +13,12 @@ import {
   fromMesh,
   linesBetween,
   makeProjector,
-  sectionArea,
   toMesh,
   unzoomPoint,
   zoomPoint,
   type CameraType,
   type GridLinesType,
+  type SectionType,
   type ZoomType
 } from './terrain-math';
 
@@ -84,11 +84,10 @@ const drawMarker = (
 
 /**
  * A section to highlight: a marked place's, the selected one, or the one
- * under the pointer, `size` × `size` grid squares round `position`.
+ * under the pointer, by its edges on the full grid.
  */
 export type SectionDrawType = {
-  position: GridPositionInterface;
-  size: number;
+  edges: SectionType;
   style: 'marked' | 'selected' | 'hover';
 };
 
@@ -154,11 +153,16 @@ export const drawTerrain3d = (
     colors
   }: Draw3dOptionsType
 ): PickType => {
-  const areas = sections.map(({ position, size: across, style }) => {
+  const areas = sections.map(({ edges, style }) => {
     const { color, tint } = SECTION_STYLES[style];
+    const from = toMesh({ row: edges.row0, column: edges.column0 }, factor);
+    const to = toMesh({ row: edges.row1, column: edges.column1 }, factor);
 
     return {
-      ...sectionArea(toMesh(position, factor), lines, mesh, across),
+      row0: from.row,
+      row1: to.row,
+      column0: from.column,
+      column1: to.column,
       // Mixed, not see-through: overlapping see-through pieces show seams
       fill: `color-mix(in srgb, ${colors[color]} ${tint}%, ${colors.background})`,
       line: colors[color]
@@ -646,11 +650,10 @@ export const drawTerrain2d = (
     context.stroke();
   }
 
-  for (const { position, size: across, style } of sections) {
+  for (const { edges, style } of sections) {
     const { color, tint } = SECTION_STYLES[style];
-    const area = sectionArea(toMesh(position, factor), lines, mesh, across);
-    const from = meshToCanvas(area.row0, area.column0);
-    const to = meshToCanvas(area.row1, area.column1);
+    const from = toCanvas({ row: edges.row0, column: edges.column0 });
+    const to = toCanvas({ row: edges.row1, column: edges.column1 });
 
     context.fillStyle = colors[color];
     context.globalAlpha = tint / 100;

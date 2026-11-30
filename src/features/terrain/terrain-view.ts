@@ -34,6 +34,7 @@ import {
   zoomAbout,
   type CameraType,
   type GridLinesType,
+  type SectionType,
   type TerrainStatsType,
   type ZoomType
 } from './terrain-math';
@@ -54,6 +55,8 @@ const SECTION_SIZES = [1, 2, 4, 6, 8];
 /** A marked place's section, in grid squares a side. */
 const MARKED_SIZE = 4;
 const ZOOM_STEP = 1.5;
+/** How far Shift and an arrow key move the view, in CSS pixels. */
+const PAN_STEP = 40;
 /** How far a press can move and still be a click, in CSS pixels. */
 const CLICK_SLOP = 4;
 const INTERVALS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
@@ -99,9 +102,15 @@ const state = {
   zoom: NO_ZOOM as ZoomType,
   /** Grid squares a side of the section hovered and selected. */
   sectionSize: 4,
-  /** The selected section's and the hovered one's place, on the full grid. */
-  selected: null as GridPositionInterface | null,
+  /**
+   * The selected section's edges, on the full grid: kept as selected, so
+   * zooming, which changes the automatic grid size, doesn't change it.
+   */
+  selected: null as SectionType | null,
+  /** The place under the pointer, on the full grid. */
   hover: null as GridPositionInterface | null,
+  /** Whether dragging the 3D view moves it, rather than turning it. */
+  dragMoves: false,
   /** Where a point on the canvas is on the terrain, as last drawn. */
   pick: null as PickType | null,
   frame: 0,
@@ -264,6 +273,10 @@ const createTerrainView = (): HTMLElement => {
       ['3d', '3D terrain'],
       ['2d', '2D map']
     ]),
+    choices('Dragging', 'terrainDrag', [
+      ['turn', 'Turns and tilts'],
+      ['move', 'Moves']
+    ]),
     layers,
     control('Grid size', gridSize),
     control('Section size', sectionSize),
@@ -328,8 +341,11 @@ const toRgb = (hex: string): [number, number, number] => {
 };
 const currentInterval = (loaded: LoadedType) =>
   state.interval || niceInterval(loaded.stats.max - loaded.stats.min);
+/** The automatic grid size: about 20 squares across the width on show. */
+const autoGridSize = (loaded: LoadedType) =>
+  niceInterval(loaded.stats.width / state.zoom.zoom, 20);
 const currentGridSize = (loaded: LoadedType) =>
-  state.gridSize || niceInterval(loaded.stats.width, 20);
+  state.gridSize || autoGridSize(loaded);
 /**
  * The grid lines, the grid size apart on the ground. They go through the
  * first marked place, so its area is centred on it, or the plot's centre.
@@ -374,17 +390,22 @@ const render = (): void => {
   const colors = readColors(root);
   const interval = currentInterval(loaded);
   const levels = state.showContours ? contourLevels(loaded.grid, interval) : [];
-  const section = (
-    position: GridPositionInterface | null,
-    size: number,
-    style: SectionDrawType['style']
-  ): SectionDrawType[] => (position ? [{ position, size, style }] : []);
-  const sections = [
-    ...loaded.markers.flatMap(({ position }) =>
-      section(position, MARKED_SIZE, 'marked')
-    ),
-    ...section(state.selected, state.sectionSize, 'selected'),
-    ...section(state.hover, state.sectionSize, 'hover')
+  const sections: SectionDrawType[] = [
+    ...loaded.markers.map(({ position }) => ({
+      edges: sectionEdges(loaded, position, MARKED_SIZE),
+      style: 'marked' as const
+    })),
+    ...(state.selected
+      ? [{ edges: state.selected, style: 'selected' as const }]
+      : []),
+    ...(state.hover
+      ? [
+          {
+            edges: sectionEdges(loaded, state.hover, state.sectionSize),
+            style: 'hover' as const
+          }
+        ]
+      : [])
   ];
 
   if (state.view === '3d') {
@@ -425,7 +446,9 @@ const schedule = (): void => {
   if (!state.frame) state.frame = requestAnimationFrame(render);
 };
 const hint = () =>
-  `${state.view === '3d' ? 'Drag to turn and tilt' : 'Drag to move'}, scroll to zoom, and click to select a section.`;
+  state.view === '3d' && !state.dragMoves
+    ? 'Drag to turn and tilt, Shift-drag to move, scroll to zoom, and click to select a section.'
+    : 'Drag to move, scroll to zoom, and click to select a section.';
 /** A row of figures, as in the info column. */
 const fact = (term: string, value: string) => {
   const row = make('div');
@@ -434,13 +457,17 @@ const fact = (term: string, value: string) => {
 
   return row;
 };
-/** The selected section's edges, on the full grid. */
-const selectedSection = (loaded: LoadedType, at: GridPositionInterface) => {
+/** A section's edges on the full grid: `size` grid squares a side round `at`. */
+const sectionEdges = (
+  loaded: LoadedType,
+  at: GridPositionInterface,
+  size: number
+): SectionType => {
   const { row0, row1, column0, column1 } = sectionArea(
     toMesh(at, loaded.factor),
     gridLines(loaded),
     loaded.mesh,
-    state.sectionSize
+    size
   );
   const from = fromMesh({ row: row0, column: column0 }, loaded.factor);
   const to = fromMesh({ row: row1, column: column1 }, loaded.factor);
@@ -452,6 +479,14 @@ const selectedSection = (loaded: LoadedType, at: GridPositionInterface) => {
     column1: to.column
   };
 };
+const middle = ({ row0, row1, column0, column1 }: SectionType) => ({
+  row: (row0 + row1) / 2,
+  column: (column0 + column1) / 2
+});
+/** Selects the section round a place, at the section size on the grid now. */
+const select = (loaded: LoadedType, at: GridPositionInterface): void => {
+  state.selected = sectionEdges(loaded, at, state.sectionSize);
+};
 /** Fills the selected section's figures. */
 const describeSection = (loaded: LoadedType): void => {
   const out = byId('terrainSection');
@@ -462,7 +497,7 @@ const describeSection = (loaded: LoadedType): void => {
     return;
   }
 
-  const edges = selectedSection(loaded, state.selected);
+  const edges = state.selected;
   const { min, max, meanSlope } = terrainStats(subGrid(loaded.grid, edges));
   const { cellSize } = loaded.grid;
 
@@ -471,15 +506,7 @@ const describeSection = (loaded: LoadedType): void => {
       'Size',
       `${distance((edges.column1 - edges.column0) * cellSize.x)} × ${distance((edges.row1 - edges.row0) * cellSize.y)}`
     ),
-    fact(
-      'Centre',
-      coordinates(
-        siteCoordinates(loaded.site, {
-          row: (edges.row0 + edges.row1) / 2,
-          column: (edges.column0 + edges.column1) / 2
-        })
-      )
-    ),
+    fact('Centre', coordinates(siteCoordinates(loaded.site, middle(edges)))),
     fact('Highest point', metres(max)),
     fact('Lowest point', metres(min)),
     fact('Relief', metres(max - min)),
@@ -515,6 +542,18 @@ const update = (): void => {
   )) {
     input.checked = input.value === state.view;
   }
+
+  // The 2D map always moves when dragged
+  for (const input of document.querySelectorAll<HTMLInputElement>(
+    'input[name="terrainDrag"]'
+  )) {
+    input.checked = input.value === (state.dragMoves ? 'move' : 'turn');
+    input.disabled = !is3d;
+  }
+
+  const auto = byId<HTMLSelectElement>('terrainGridSize').options[0];
+
+  if (loaded && auto) auto.text = `Auto (${distance(autoGridSize(loaded))})`;
 
   if (loaded) {
     const { stats, site } = loaded;
@@ -639,10 +678,13 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.zoom = NO_ZOOM;
     state.hover = null;
     // The first marked place's section is selected to begin with
-    state.selected = markers[0]?.position ?? {
-      row: (grid.rows - 1) / 2,
-      column: (grid.columns - 1) / 2
-    };
+    select(
+      state.loaded,
+      markers[0]?.position ?? {
+        row: (grid.rows - 1) / 2,
+        column: (grid.columns - 1) / 2
+      }
+    );
     describe(state.loaded);
     status.textContent = '';
     update();
@@ -665,8 +707,13 @@ const wire = (root: HTMLElement): void => {
   const canvas = byIdIn(root, 'terrainCanvas') as HTMLCanvasElement;
   const pointer = byIdIn(root, 'terrainPointer');
 
-  let drag: { x: number; y: number; moved: boolean } | null = null;
+  let drag: { x: number; y: number; moved: boolean; pan: boolean } | null =
+    null;
 
+  const pan = (dx: number, dy: number) => {
+    state.zoom = { ...state.zoom, x: state.zoom.x + dx, y: state.zoom.y + dy };
+    schedule();
+  };
   const at = (event: { clientX: number; clientY: number }) => {
     const rect = canvas.getBoundingClientRect();
 
@@ -681,7 +728,7 @@ const wire = (root: HTMLElement): void => {
       point ?? { x: size.width / 2, y: size.height / 2 },
       factor
     );
-    schedule();
+    update();
   };
 
   root.addEventListener('change', (event) => {
@@ -712,10 +759,22 @@ const wire = (root: HTMLElement): void => {
 
     if (target.id === 'terrainInterval') state.interval = Number(target.value);
 
+    if (target.name === 'terrainDrag')
+      state.dragMoves = target.value === 'move';
+
     if (target.id === 'terrainGridSize') state.gridSize = Number(target.value);
 
     if (target.id === 'terrainSectionSize') {
       state.sectionSize = Number(target.value);
+    }
+
+    // A size picked fits the selection to the grid again, round its middle
+    if (
+      state.loaded &&
+      state.selected &&
+      (target.id === 'terrainGridSize' || target.id === 'terrainSectionSize')
+    ) {
+      select(state.loaded, middle(state.selected));
     }
 
     update();
@@ -742,7 +801,7 @@ const wire = (root: HTMLElement): void => {
   byIdIn(root, 'terrainReset').addEventListener('click', () => {
     state.camera = { ...state.camera, ...DEFAULT_CAMERA };
     state.zoom = NO_ZOOM;
-    schedule();
+    update();
   });
   byIdIn(root, 'terrainZoomIn').addEventListener('click', () =>
     zoomBy(ZOOM_STEP)
@@ -758,8 +817,19 @@ const wire = (root: HTMLElement): void => {
     },
     { passive: false }
   );
+  // A right or middle drag moves the view, so its menu is in the way
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   canvas.addEventListener('pointerdown', (event) => {
-    drag = { x: event.clientX, y: event.clientY, moved: false };
+    drag = {
+      x: event.clientX,
+      y: event.clientY,
+      moved: false,
+      pan:
+        state.view === '2d' ||
+        state.dragMoves ||
+        event.shiftKey ||
+        event.button !== 0
+    };
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
@@ -769,17 +839,10 @@ const wire = (root: HTMLElement): void => {
 
       if (!drag.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
 
-      if (state.view === '3d') turn(dx * 0.01, dy * 0.005);
-      else {
-        state.zoom = {
-          ...state.zoom,
-          x: state.zoom.x + dx,
-          y: state.zoom.y + dy
-        };
-        schedule();
-      }
+      if (drag.pan) pan(dx, dy);
+      else turn(dx * 0.01, dy * 0.005);
 
-      drag = { x: event.clientX, y: event.clientY, moved: true };
+      drag = { ...drag, x: event.clientX, y: event.clientY, moved: true };
 
       return;
     }
@@ -808,8 +871,8 @@ const wire = (root: HTMLElement): void => {
 
     drag = null;
 
-    if (place) {
-      state.selected = place;
+    if (place && state.loaded) {
+      select(state.loaded, place);
       update();
     }
   });
@@ -826,22 +889,27 @@ const wire = (root: HTMLElement): void => {
 
     event.preventDefault();
 
+    // With Shift, the view moves, the opposite way, as the ground would
+    if (event.shiftKey) {
+      pan(-move[1]! * PAN_STEP, -move[0]! * PAN_STEP);
+
+      return;
+    }
+
     // A grid square, in full grid cells
     const { step } = gridLines(loaded);
+    const centre = middle(state.selected);
 
-    state.selected = {
+    select(loaded, {
       row: Math.min(
         loaded.grid.rows - 1,
-        Math.max(0, state.selected.row + move[0]! * step.row * loaded.factor)
+        Math.max(0, centre.row + move[0]! * step.row * loaded.factor)
       ),
       column: Math.min(
         loaded.grid.columns - 1,
-        Math.max(
-          0,
-          state.selected.column + move[1]! * step.column * loaded.factor
-        )
+        Math.max(0, centre.column + move[1]! * step.column * loaded.factor)
       )
-    };
+    });
     update();
   });
 

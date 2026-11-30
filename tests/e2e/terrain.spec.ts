@@ -256,6 +256,69 @@ test.describe('on a desktop', () => {
     await expect(centre).toHaveText(before!);
   });
 
+  test('Auto grid size follows the zoom, and the selected section stays', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const auto = page.locator('#terrainGridSize option').first();
+    const size = page
+      .locator('#terrainSection div', { hasText: 'Size' })
+      .locator('dd');
+    const before = await size.textContent();
+
+    await expect(auto).toHaveText('Auto (1 km)');
+
+    for (let i = 0; i < 4; i++) await page.locator('#terrainZoomIn').click();
+
+    // About 20 squares across a fifth of the plot
+    await expect(auto).toHaveText('Auto (200 m)');
+    await expect(size).toHaveText(before!);
+
+    await page.locator('#terrainReset').click();
+    await expect(auto).toHaveText('Auto (1 km)');
+  });
+
+  test('moves the 3D view by Shift-drag, by choice and by Shift and the arrow keys', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const start = await readCanvas(page);
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+    const drag = async () => {
+      await page.mouse.move(canvas!.x + 200, canvas!.y + 200);
+      await page.mouse.down();
+      await page.mouse.move(canvas!.x + 260, canvas!.y + 230, { steps: 4 });
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+      await nextFrames(page);
+    };
+
+    await page.keyboard.down('Shift');
+    await drag();
+    await page.keyboard.up('Shift');
+
+    const moved = await readCanvas(page);
+
+    expect(moved.sum).not.toBe(start.sum);
+
+    // Moving doesn't turn: Reset view puts it back as it was
+    await page.locator('#terrainReset').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).toBe(start.sum);
+
+    await page.getByLabel('Moves').check();
+    await drag();
+    expect((await readCanvas(page)).sum).toBe(moved.sum);
+
+    await page.locator('#terrainReset').click();
+    await page.locator('#terrainCanvas').focus();
+    await page.keyboard.press('Shift+ArrowLeft');
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(start.sum);
+  });
+
   test('has no accessibility violations', async ({ page }) => {
     await openTerrain(page);
 
