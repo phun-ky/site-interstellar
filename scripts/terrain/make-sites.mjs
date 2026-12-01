@@ -169,6 +169,19 @@ const SITES = [
         longitude: 77.4508
       }
     ],
+    // Perseverance's landing ellipse: 7.7 km × 6.6 km (NASA/JPL, PIA24350),
+    // centred at 18.4663° N, 77.4298° E (Cheng et al. 2021,
+    // doi:10.1029/2020EA001560). Its turn isn't published, so it's null
+    ellipses: [
+      {
+        name: 'Landing ellipse',
+        latitude: 18.4663,
+        longitude: 77.4298,
+        length: 7700,
+        width: 6600,
+        azimuth: null
+      }
+    ],
     credit: {
       text: 'CTX DTM K23_062530 / K23_062319: NASA/JPL/MSSS, USGS Astrogeology Analysis Ready Data',
       url: 'https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms'
@@ -328,6 +341,7 @@ const makeSite = async (site) => {
     projection: site.projection,
     transform,
     markers: site.markers,
+    ...(site.ellipses && { ellipses: site.ellipses }),
     credit: site.credit
   };
 };

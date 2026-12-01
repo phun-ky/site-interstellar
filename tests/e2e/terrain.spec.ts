@@ -142,9 +142,12 @@ test.describe('on a desktop', () => {
 
     const size = page.locator('#terrainGridSize');
 
-    // Auto, then round sizes from about 80 to 4 squares across the 20 km plot
+    // Auto, then round sizes from the heights' 80 m spacing to 4 squares
+    // across the 20 km plot
     await expect(size.locator('option')).toHaveText([
       'Auto (1 km)',
+      '100 m',
+      '200 m',
       '250 m',
       '500 m',
       '1 km',
@@ -375,6 +378,41 @@ test.describe('on a desktop', () => {
     await page.locator('label[for="terrainSteep"]').click();
     await nextFrames(page);
     expect((await readCanvas(page)).sum).not.toBe(shaded.sum);
+  });
+
+  test('shows the landing ellipse at Jezero, with its share of steep ground', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const ellipse = page.locator('#terrainMarks li', {
+      hasText: 'Landing ellipse'
+    });
+
+    await expect(ellipse).toContainText(
+      '7.7 km × 6.6 km, centred 18.4663° N, 77.4298° E'
+    );
+    await expect(ellipse).toContainText('drawn long side east–west');
+
+    const share = ellipse.locator('span', { hasText: 'steeper than' });
+
+    await expect(share).toHaveText(/^[\d.]+% steeper than 15°$/);
+
+    const at15 = await share.textContent();
+
+    await page.locator('#terrainSlopeLimit').selectOption('5');
+    await expect(share).toHaveText(/steeper than 5°$/);
+    await expect(share).not.toHaveText(at15!);
+
+    // Steep ground is shaded by grid square, so a finer grid shades finer
+    await page.locator('label[for="terrainSteep"]').click();
+    await nextFrames(page);
+
+    const coarse = await readCanvas(page);
+
+    await page.locator('#terrainGridSize').selectOption('100');
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(coarse.sum);
   });
 
   test('draws a profile by two clicks, or Enter at two sections, and clears it', async ({

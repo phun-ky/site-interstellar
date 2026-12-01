@@ -13,11 +13,13 @@ import {
   fromMesh,
   linesBetween,
   makeProjector,
+  squareIndex,
   toMesh,
   unzoomPoint,
   zoomPoint,
   type CameraType,
   type GridLinesType,
+  type GridSquaresType,
   type SectionType,
   type ZoomType
 } from './terrain-math';
@@ -126,6 +128,35 @@ const drawProfile = (
 
   context.restore();
 };
+/** Outlines of marked areas, such as a landing ellipse: dashed, over everything. */
+const drawOutlines = (
+  context: CanvasRenderingContext2D,
+  toCanvas: (position: GridPositionInterface) => { x: number; y: number },
+  outlines: GridPositionInterface[][],
+  colors: TerrainColorsType
+): void => {
+  context.save();
+  context.strokeStyle = colors.marker;
+  context.lineWidth = 1.5;
+  context.setLineDash([6, 4]);
+
+  for (const outline of outlines) {
+    context.beginPath();
+
+    for (const position of outline) {
+      const { x, y } = toCanvas(position);
+
+      context.lineTo(x, y);
+    }
+
+    context.stroke();
+  }
+
+  context.restore();
+};
+
+/** Each grid square's share of steep ground: see `squareShares`. */
+export type SteepType = { squares: GridSquaresType; shares: Float64Array };
 
 /**
  * A section to highlight: a marked place's, the selected one, or the one
@@ -166,10 +197,12 @@ export type Draw3dOptionsType = {
   interval: number;
   markers: MarkerType[];
   sections: SectionDrawType[];
-  /** Each mesh square's share of steep ground, by its north-west corner, or none. */
-  steep: Float64Array | null;
+  /** The grid squares' steep ground, or none. */
+  steep: SteepType | null;
   /** The profile's ends, on the full grid: none, one or two. */
   profile: GridPositionInterface[];
+  /** Marked areas' outlines, on the full grid. */
+  outlines: GridPositionInterface[][];
   zoom: ZoomType;
   colors: TerrainColorsType;
 };
@@ -200,6 +233,7 @@ export const drawTerrain3d = (
     sections,
     steep,
     profile,
+    outlines: areaOutlines,
     zoom,
     colors
   }: Draw3dOptionsType
@@ -328,39 +362,63 @@ export const drawTerrain3d = (
     };
     const outlines: { line: string; drawn: MeshLineType[] }[] = [];
     // Mixed, not see-through: overlapping see-through pieces show seams
-    const share = steep?.[index] ?? 0;
-    const ground = share
-      ? `color-mix(in srgb, ${colors.steep} ${Math.round(share * 70)}%, ${colors.background})`
-      : colors.background;
-    const fill = ({ color, tint }: { color: string; tint: number }) =>
-      `color-mix(in srgb, ${color} ${tint}%, ${ground})`;
-    // A square wholly in a section is filled with it, edge to edge, as a
-    // square's smoothed edges would otherwise show a seam over its neighbour
-    const whole = areas.findLast(
-      (a) =>
-        row >= a.row0 &&
-        row + 1 <= a.row1 &&
-        column >= a.column0 &&
-        column + 1 <= a.column1
+    const mix = (color: string, percent: number, under: string) =>
+      `color-mix(in srgb, ${color} ${percent}%, ${under})`;
+    // The square cut by the grid lines through it, each piece with its
+    // ground: tinted by its grid square's share of steep ground
+    const cuts = (from: number, origin: number, step: number) =>
+      steep
+        ? [
+            from,
+            ...linesBetween(origin, step, from, from + 1).filter(
+              (line) => line > from && line < from + 1
+            ),
+            from + 1
+          ]
+        : [from, from + 1];
+    const rowCuts = cuts(row, lines.origin.row, lines.step.row);
+    const columnCuts = cuts(column, lines.origin.column, lines.step.column);
+    const cut = rowCuts.slice(1).flatMap((bottom, i) =>
+      columnCuts.slice(1).map((right, j) => {
+        const top = rowCuts[i]!;
+        const left = columnCuts[j]!;
+        const middle = { row: (top + bottom) / 2, column: (left + right) / 2 };
+        const share = steep
+          ? steep.shares[squareIndex(steep.squares, middle)]!
+          : 0;
+
+        return {
+          top,
+          bottom,
+          left,
+          right,
+          ground: share
+            ? mix(colors.steep, Math.round(share * 70), colors.background)
+            : colors.background
+        };
+      })
     );
-
-    context.fillStyle = whole ? fill(whole) : ground;
-    context.fill();
-
-    if (whole || share) {
-      context.strokeStyle = context.fillStyle;
-      context.lineWidth = 1;
-      context.stroke();
-    }
-
-    for (const area of areas) {
-      const top = Math.max(row, area.row0);
-      const bottom = Math.min(row + 1, area.row1);
-      const left = Math.max(column, area.column0);
-      const right = Math.min(column + 1, area.column1);
-
-      if (top >= bottom || left >= right) continue;
-
+    // Cut only where the ground differs: most squares are one colour
+    const pieces = cut.every(({ ground }) => ground === cut[0]!.ground)
+      ? [
+          {
+            top: row,
+            bottom: row + 1,
+            left: column,
+            right: column + 1,
+            ground: cut[0]!.ground
+          }
+        ]
+      : cut;
+    // Part of the square, filled and outlined in one colour, so the pieces'
+    // smoothed edges don't show the dark ground between them
+    const paint = (
+      top: number,
+      bottom: number,
+      left: number,
+      right: number,
+      style: string
+    ) => {
       context.beginPath();
 
       for (const [r, c] of [
@@ -375,13 +433,63 @@ export const drawTerrain3d = (
       }
 
       context.closePath();
-      // Outlined in the same colour, so the pieces' smoothed edges don't show
-      // the dark ground between them
-      context.fillStyle = fill(area);
-      context.strokeStyle = context.fillStyle;
+      context.fillStyle = style;
+      context.strokeStyle = style;
       context.lineWidth = 1;
       context.fill();
       context.stroke();
+    };
+    // A square wholly in a section is filled with it, edge to edge, as a
+    // square's smoothed edges would otherwise show a seam over its neighbour
+    const whole = areas.findLast(
+      (a) =>
+        row >= a.row0 &&
+        row + 1 <= a.row1 &&
+        column >= a.column0 &&
+        column + 1 <= a.column1
+    );
+    const under = (ground: string) =>
+      whole ? mix(whole.color, whole.tint, ground) : ground;
+
+    context.fillStyle = under(pieces[0]!.ground);
+    context.fill();
+
+    if (whole || pieces[0]!.ground !== colors.background) {
+      context.strokeStyle = context.fillStyle;
+      context.lineWidth = 1;
+      context.stroke();
+    }
+
+    if (pieces.length > 1) {
+      for (const piece of pieces) {
+        paint(
+          piece.top,
+          piece.bottom,
+          piece.left,
+          piece.right,
+          under(piece.ground)
+        );
+      }
+    }
+
+    for (const area of areas) {
+      const top = Math.max(row, area.row0);
+      const bottom = Math.min(row + 1, area.row1);
+      const left = Math.max(column, area.column0);
+      const right = Math.min(column + 1, area.column1);
+
+      if (top >= bottom || left >= right) continue;
+
+      for (const piece of pieces) {
+        const t = Math.max(top, piece.top);
+        const b = Math.min(bottom, piece.bottom);
+        const l = Math.max(left, piece.left);
+        const r = Math.min(right, piece.right);
+
+        if (t < b && l < r) {
+          paint(t, b, l, r, mix(area.color, area.tint, piece.ground));
+        }
+      }
 
       const drawn: MeshLineType[] = [];
 
@@ -452,12 +560,11 @@ export const drawTerrain3d = (
     }
   }
 
-  drawProfile(
-    context,
-    (position) => project(position, heightAt(grid, position)),
-    profile,
-    colors
-  );
+  const onGround = (position: GridPositionInterface) =>
+    project(position, heightAt(grid, position));
+
+  drawOutlines(context, onGround, areaOutlines, colors);
+  drawProfile(context, onGround, profile, colors);
 
   return (point) => {
     // The nearest square under the point: the last painted
@@ -513,9 +620,9 @@ export type Draw2dOptionsType = {
   grid: GridInterface;
   /** The shaded relief, drawn once per site: see {@link shadeRelief}. */
   relief: HTMLCanvasElement | OffscreenCanvas;
-  /** Steep ground, over the relief: see {@link shadeSteep}. */
-  steep: OffscreenCanvas | null;
+  steep: SteepType | null;
   profile: GridPositionInterface[];
+  outlines: GridPositionInterface[][];
   /** The 3D view's mesh, which the grid lines follow, as there. */
   mesh: GridInterface;
   factor: number;
@@ -574,33 +681,6 @@ export const shadeRelief = (
 };
 
 /**
- * Ground steeper than a limit, as an image a cell to a pixel: `color`, half
- * see-through, where it's steeper, and clear elsewhere.
- *
- * @param {GridInterface} slopes - Slopes in radians, as `slopeGrid` gives.
- * @param {number} limit - The limit, in degrees.
- * @param {[number, number, number]} color - The colour, as RGB.
- * @returns {OffscreenCanvas} The image.
- */
-export const shadeSteep = (
-  slopes: GridInterface,
-  limit: number,
-  color: [number, number, number]
-): OffscreenCanvas => {
-  const canvas = new OffscreenCanvas(slopes.columns, slopes.rows);
-  const context = canvas.getContext('2d')!;
-  const image = context.createImageData(slopes.columns, slopes.rows);
-  const over = (limit * Math.PI) / 180;
-
-  slopes.values.forEach((s, i) => {
-    if (s > over) image.data.set([...color, 140], i * 4);
-  });
-  context.putImageData(image, 0, 0);
-
-  return canvas;
-};
-
-/**
  * Where a 2D map of a grid sits on a canvas: the scale, in pixels a metre,
  * and the top-left corner of the grid's outer edge.
  *
@@ -651,6 +731,7 @@ export const drawTerrain2d = (
     relief,
     steep,
     profile,
+    outlines,
     mesh,
     factor,
     showGrid,
@@ -687,19 +768,6 @@ export const drawTerrain2d = (
     grid.rows * grid.cellSize.y * scale * zoom.zoom
   );
 
-  if (steep) {
-    // Sharp, so a steep cell reads as one
-    context.imageSmoothingEnabled = false;
-    context.drawImage(
-      steep,
-      corner.x,
-      corner.y,
-      grid.columns * grid.cellSize.x * scale * zoom.zoom,
-      grid.rows * grid.cellSize.y * scale * zoom.zoom
-    );
-    context.imageSmoothingEnabled = true;
-  }
-
   context.lineJoin = 'round';
 
   for (const { level, segments } of contours(grid, levels)) {
@@ -726,6 +794,36 @@ export const drawTerrain2d = (
     toCanvas(fromMesh({ row, column }, factor));
   const first = meshToCanvas(0, 0);
   const last = meshToCanvas(mesh.rows - 1, mesh.columns - 1);
+
+  // Each grid square tinted by its share of steep ground
+  if (steep) {
+    const { lines: squareLines, first, columns } = steep.squares;
+
+    context.fillStyle = colors.steep;
+    steep.shares.forEach((share, k) => {
+      if (!share) return;
+
+      const edge = (axis: 'row' | 'column', n: number, count: number) =>
+        Math.min(
+          count - 1,
+          Math.max(0, squareLines.origin[axis] + n * squareLines.step[axis])
+        );
+      const kr = Math.floor(k / columns) + first.row;
+      const kc = (k % columns) + first.column;
+      const from = meshToCanvas(
+        edge('row', kr, mesh.rows),
+        edge('column', kc, mesh.columns)
+      );
+      const to = meshToCanvas(
+        edge('row', kr + 1, mesh.rows),
+        edge('column', kc + 1, mesh.columns)
+      );
+
+      context.globalAlpha = share * 0.7;
+      context.fillRect(from.x, from.y, to.x - from.x, to.y - from.y);
+    });
+    context.globalAlpha = 1;
+  }
 
   if (showGrid) {
     context.strokeStyle = colors.grid;
@@ -780,6 +878,7 @@ export const drawTerrain2d = (
     drawMarker(context, x, y, name, colors);
   }
 
+  drawOutlines(context, toCanvas, outlines, colors);
   drawProfile(context, toCanvas, profile, colors);
 
   // Scale bar, bottom left, for the length on show

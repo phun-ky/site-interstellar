@@ -10,10 +10,10 @@ import {
   drawTerrain2d,
   drawTerrain3d,
   shadeRelief,
-  shadeSteep,
   type MarkerType,
   type PickType,
   type SectionDrawType,
+  type SteepType,
   type TerrainColorsType
 } from './draw-terrain';
 import {
@@ -24,21 +24,24 @@ import {
   type TerrainSiteType
 } from './sites';
 import {
-  autoExaggeration,
   downsample,
+  ellipseCells,
+  ellipseOutline,
   fromMesh,
+  gridSquares,
   niceInterval,
   NO_ZOOM,
   profile,
   profileFigures,
   sectionArea,
+  squareShares,
   steepness,
-  steepShares,
   subGrid,
   terrainStats,
   toMesh,
   zoomAbout,
   type CameraType,
+  type EllipseType,
   type GridLinesType,
   type SectionType,
   type TerrainStatsType,
@@ -98,12 +101,19 @@ type LoadedType = {
   relief: OffscreenCanvas | null;
   /** Slopes, in radians, a cell to a cell. */
   slopes: GridInterface;
-  /** The steep ground at a slope limit, for each view, worked out as needed. */
-  steep: {
-    limit: number;
-    shares: Float64Array | null;
-    image: OffscreenCanvas | null;
-  } | null;
+  /** The grid squares' steep ground at a slope limit and grid size. */
+  steep: { limit: number; size: number; steep: SteepType } | null;
+  /** Marked areas, such as a landing ellipse, with their outlines. */
+  ellipses: {
+    name: string;
+    length: number;
+    width: number;
+    latitude: number;
+    longitude: number;
+    turnPublished: boolean;
+    ellipse: EllipseType;
+    outline: GridPositionInterface[];
+  }[];
 };
 
 const state = {
@@ -388,9 +398,16 @@ const toRgb = (hex: string): [number, number, number] => {
 };
 const currentInterval = (loaded: LoadedType) =>
   state.interval || niceInterval(loaded.stats.max - loaded.stats.min);
+/** The finest grid size offered: no finer than the heights are apart. */
+const finestGridSize = ({ site: { cellSize } }: LoadedType) =>
+  GRID_SIZES.find((v) => v >= Math.max(cellSize.x, cellSize.y)) ??
+  GRID_SIZES.at(-1)!;
 /** The automatic grid size: about 20 squares across the width on show. */
 const autoGridSize = (loaded: LoadedType) =>
-  niceInterval(loaded.stats.width / state.zoom.zoom, 20);
+  Math.max(
+    finestGridSize(loaded),
+    niceInterval(loaded.stats.width / state.zoom.zoom, 20)
+  );
 const currentGridSize = (loaded: LoadedType) =>
   state.gridSize || autoGridSize(loaded);
 /**
@@ -454,13 +471,32 @@ const render = (): void => {
         ]
       : [])
   ];
+  const gridSize = currentGridSize(loaded);
 
-  // Worked out again for a new slope limit, and for each view as it's drawn
-  if (state.showSteep && loaded.steep?.limit !== state.slopeLimit) {
-    loaded.steep = { limit: state.slopeLimit, shares: null, image: null };
+  // Worked out again for a new slope limit or grid size
+  if (
+    state.showSteep &&
+    (loaded.steep?.limit !== state.slopeLimit || loaded.steep.size !== gridSize)
+  ) {
+    const squares = gridSquares(gridLines(loaded), loaded.mesh);
+
+    loaded.steep = {
+      limit: state.slopeLimit,
+      size: gridSize,
+      steep: {
+        squares,
+        shares: squareShares(
+          loaded.slopes,
+          squares,
+          loaded.factor,
+          state.slopeLimit
+        )
+      }
+    };
   }
 
-  const steep = state.showSteep ? loaded.steep : null;
+  const steep = state.showSteep ? loaded.steep!.steep : null;
+  const outlines = loaded.ellipses.map(({ outline }) => outline);
 
   if (state.view === '3d') {
     state.pick = drawTerrain3d(context, size, {
@@ -475,15 +511,9 @@ const render = (): void => {
       interval,
       markers: loaded.markers,
       sections,
-      steep: steep
-        ? (steep.shares ??= steepShares(
-            loaded.slopes,
-            loaded.mesh,
-            loaded.factor,
-            steep.limit
-          ))
-        : null,
+      steep,
       profile: state.profile,
+      outlines,
       zoom: state.zoom,
       colors
     });
@@ -492,14 +522,9 @@ const render = (): void => {
     state.pick = drawTerrain2d(context, size, {
       grid: loaded.grid,
       relief: loaded.relief,
-      steep: steep
-        ? (steep.image ??= shadeSteep(
-            loaded.slopes,
-            steep.limit,
-            toRgb(colors.steep)
-          ))
-        : null,
+      steep,
       profile: state.profile,
+      outlines,
       mesh: loaded.mesh,
       factor: loaded.factor,
       showGrid: state.showGrid,
@@ -734,6 +759,7 @@ const update = (): void => {
 
     describeSection(loaded);
     describeProfile(loaded);
+    describeMarks(loaded);
 
     byId('terrainCanvas').setAttribute(
       'aria-label',
@@ -743,8 +769,70 @@ const update = (): void => {
 
   schedule();
 };
+/**
+ * Fills the key items: the marked places, and the marked areas with their
+ * share of steep ground, which follows the slope limit.
+ */
+const describeMarks = ({ site, grid, slopes, markers, ellipses }: LoadedType) =>
+  byId('terrainMarks').replaceChildren(
+    ...markers.map(({ name, position }) => {
+      const item = make('li');
+      const where = siteCoordinates(site, position);
+      const height = gridValueAt(
+        grid,
+        Math.round(position.row),
+        Math.round(position.column)
+      );
+
+      item.append(
+        make('b', name),
+        make('span', coordinates(where)),
+        make('span', `Height ${metres(height)}`)
+      );
+
+      return item;
+    }),
+    ...ellipses.map(
+      ({
+        name,
+        length,
+        width,
+        latitude,
+        longitude,
+        turnPublished,
+        ellipse
+      }) => {
+        const item = make('li');
+        const { share } = steepness(
+          ellipseCells(slopes, ellipse),
+          state.slopeLimit
+        );
+
+        item.append(
+          make('b', name),
+          make(
+            'span',
+            `${distance(length)} × ${distance(width)}, centred ${coordinates({ latitude, longitude })}`
+          ),
+          make(
+            'span',
+            `${number.format(share * 100)}% steeper than ${state.slopeLimit}°`
+          )
+        );
+
+        if (!turnPublished) {
+          item.append(
+            make('span', 'Its turn isn’t published: drawn long side east–west')
+          );
+        }
+
+        return item;
+      }
+    )
+  );
 /** Fills the interval menu and the info column for a newly loaded site. */
-const describe = ({ site, stats, grid, markers }: LoadedType): void => {
+const describe = (loaded: LoadedType): void => {
+  const { site, stats, grid } = loaded;
   const interval = byId<HTMLSelectElement>('terrainInterval');
   const gridSize = byId<HTMLSelectElement>('terrainGridSize');
   const relief = stats.max - stats.min;
@@ -763,9 +851,10 @@ const describe = ({ site, stats, grid, markers }: LoadedType): void => {
   );
   interval.value = '0';
   gridSize.replaceChildren(
-    new Option(`Auto (${distance(niceInterval(stats.width, 20))})`, '0'),
+    new Option(`Auto (${distance(autoGridSize(loaded))})`, '0'),
+    // From as fine as the heights to 4 squares across
     ...GRID_SIZES.filter(
-      (v) => stats.width / v >= 4 && stats.width / v <= 80
+      (v) => v >= finestGridSize(loaded) && stats.width / v >= 4
     ).map((v) => new Option(distance(v), String(v)))
   );
   gridSize.value = '0';
@@ -786,25 +875,6 @@ const describe = ({ site, stats, grid, markers }: LoadedType): void => {
     fact('Mean slope', `${number.format(stats.meanSlope)}°`),
     fact('Heights above', site.heightReference),
     fact('Centre', coordinates(centre))
-  );
-  byId('terrainMarks').replaceChildren(
-    ...markers.map(({ name, position }) => {
-      const item = make('li');
-      const where = siteCoordinates(site, position);
-      const height = gridValueAt(
-        grid,
-        Math.round(position.row),
-        Math.round(position.column)
-      );
-
-      item.append(
-        make('b', name),
-        make('span', coordinates(where)),
-        make('span', `Height ${metres(height)}`)
-      );
-
-      return item;
-    })
   );
 
   const link = make<HTMLAnchorElement>('a', site.credit.text);
@@ -847,9 +917,30 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       markers,
       relief: null,
       slopes: slopeGrid(grid),
-      steep: null
+      steep: null,
+      ellipses: (site.ellipses ?? []).map(
+        ({ name, latitude, longitude, length, width, azimuth }) => {
+          const ellipse = {
+            centre: siteCell(site, latitude, longitude),
+            a: length / 2,
+            b: width / 2,
+            azimuth: azimuth ?? 90
+          };
+
+          return {
+            name,
+            length,
+            width,
+            latitude,
+            longitude,
+            turnPublished: azimuth !== null,
+            ellipse,
+            outline: ellipseOutline(grid, ellipse)
+          };
+        }
+      )
     };
-    state.camera = { ...DEFAULT_CAMERA, exaggeration: autoExaggeration(stats) };
+    state.camera = { ...DEFAULT_CAMERA, exaggeration: 1 };
     state.interval = 0;
     state.gridSize = 0;
     state.zoom = NO_ZOOM;
@@ -910,7 +1001,7 @@ const writeAddress = (): void => {
     if (
       round(yaw / DEG) !== round(DEFAULT_CAMERA.yaw / DEG) ||
       round(pitch / DEG) !== round(DEFAULT_CAMERA.pitch / DEG) ||
-      exaggeration !== autoExaggeration(loaded.stats)
+      exaggeration !== 1
     ) {
       params.set(
         'camera',

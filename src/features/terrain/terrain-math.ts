@@ -403,29 +403,6 @@ export const makeProjector = (
 };
 
 /**
- * A vertical exaggeration that makes the relief about a fifth of the
- * terrain's width, between 1 and 20: flat ground needs more to show.
- *
- * @param {TerrainStatsType} stats - The terrain's figures.
- * @returns {number} The exaggeration, a whole number.
- */
-export const autoExaggeration = ({
-  min,
-  max,
-  width,
-  height
-}: TerrainStatsType): number => {
-  const relief = max - min;
-
-  if (!(relief > 0)) return 1;
-
-  return Math.min(
-    20,
-    Math.max(1, Math.round((Math.max(width, height) * 0.2) / relief))
-  );
-};
-
-/**
  * How steep a grid's ground is: its steepest slope, and the share of its
  * cells steeper than a limit.
  *
@@ -456,42 +433,192 @@ export const steepness = (
   return { steepest, share: n ? over / n : NaN };
 };
 
+/** The grid's squares, cut at the mesh's edges: `k` counts squares from the origin. */
+export type GridSquaresType = {
+  lines: GridLinesType;
+  /** The first square's `k`, down and across. */
+  first: { row: number; column: number };
+  rows: number;
+  columns: number;
+};
+
 /**
- * The share of each mesh square's ground steeper than a limit, from the
- * full grid's slopes, by the index of the square's north-west corner.
+ * The squares the grid lines make over the mesh, the part ones at its
+ * edges included.
+ *
+ * @param {GridLinesType} lines - The grid lines.
+ * @param {{ rows: number, columns: number }} mesh - The mesh's size.
+ * @returns {GridSquaresType} The squares.
+ */
+export const gridSquares = (
+  lines: GridLinesType,
+  mesh: { rows: number; columns: number }
+): GridSquaresType => {
+  const span = (axis: 'row' | 'column', count: number) => {
+    const { origin, step } = lines;
+    const first = Math.floor(-origin[axis] / step[axis]);
+
+    return {
+      first,
+      n: Math.ceil((count - 1 - origin[axis]) / step[axis]) - first
+    };
+  };
+  const rows = span('row', mesh.rows);
+  const columns = span('column', mesh.columns);
+
+  return {
+    lines,
+    first: { row: rows.first, column: columns.first },
+    rows: rows.n,
+    columns: columns.n
+  };
+};
+
+/**
+ * The index of the square a place on the mesh is in, row by row; a place
+ * off the squares counts as in the nearest.
+ *
+ * @param {GridSquaresType} squares - The squares.
+ * @param {GridPositionInterface} position - The place, in mesh rows and columns.
+ * @returns {number} The index.
+ */
+export const squareIndex = (
+  { lines: { origin, step }, first, rows, columns }: GridSquaresType,
+  position: GridPositionInterface
+): number => {
+  const k = (axis: 'row' | 'column', n: number) =>
+    Math.min(
+      n - 1,
+      Math.max(
+        0,
+        Math.floor((position[axis] - origin[axis]) / step[axis]) - first[axis]
+      )
+    );
+
+  return k('row', rows) * columns + k('column', columns);
+};
+
+/**
+ * Each grid square's share of ground steeper than a limit, by its index:
+ * every full grid cell counts in the square its centre is in.
  *
  * @param {GridInterface} slopes - The full grid's slopes, in radians.
- * @param {{ rows: number, columns: number }} mesh - The mesh's size.
+ * @param {GridSquaresType} squares - The squares.
  * @param {number} factor - Full grid cells to a mesh cell.
  * @param {number} limit - The limit, in degrees.
  * @returns {Float64Array} Each square's share, 0 to 1.
  */
-export const steepShares = (
+export const squareShares = (
   slopes: GridInterface,
-  mesh: { rows: number; columns: number },
+  squares: GridSquaresType,
   factor: number,
   limit: number
-): Float64Array =>
-  Float64Array.from({ length: mesh.rows * mesh.columns }, (_, i) => {
-    const row = Math.floor(i / mesh.columns);
-    const column = i % mesh.columns;
+): Float64Array => {
+  const over = new Float64Array(squares.rows * squares.columns);
+  const all = new Float64Array(over.length);
+  const steep = (limit * Math.PI) / 180;
 
-    if (row === mesh.rows - 1 || column === mesh.columns - 1) return 0;
+  slopes.values.forEach((s, i) => {
+    if (!Number.isFinite(s)) return;
 
-    const from = fromMesh({ row, column }, factor);
-    const to = fromMesh({ row: row + 1, column: column + 1 }, factor);
-
-    return (
-      steepness(
-        subGrid(slopes, {
-          row0: from.row,
-          row1: to.row,
-          column0: from.column,
-          column1: to.column
-        }),
-        limit
-      ).share || 0
+    const k = squareIndex(
+      squares,
+      toMesh(
+        { row: Math.floor(i / slopes.columns), column: i % slopes.columns },
+        factor
+      )
     );
+
+    all[k]!++;
+
+    if (s > steep) over[k]!++;
+  });
+
+  return over.map((n, k) => (all[k] ? n / all[k]! : 0));
+};
+
+/**
+ * An ellipse on the ground: its centre on the grid, half its axes in m,
+ * and its long axis's turn, in degrees clockwise from north.
+ */
+export type EllipseType = {
+  centre: GridPositionInterface;
+  a: number;
+  b: number;
+  azimuth: number;
+};
+
+/** A place's distance along an ellipse's axes from its centre, in m. */
+const alongAxes = (
+  { cellSize }: GridInterface,
+  { centre, azimuth }: EllipseType,
+  { row, column }: GridPositionInterface
+) => {
+  const east = (column - centre.column) * cellSize.x;
+  const north = (centre.row - row) * cellSize.y;
+  const turn = (azimuth * Math.PI) / 180;
+
+  return {
+    long: east * Math.sin(turn) + north * Math.cos(turn),
+    short: east * Math.cos(turn) - north * Math.sin(turn)
+  };
+};
+
+/**
+ * An ellipse's outline on a grid, as places round it.
+ *
+ * @param {GridInterface} grid - The grid, for its cells' size.
+ * @param {EllipseType} ellipse - The ellipse.
+ * @param {number} [points] - How many places. Defaults to 96.
+ * @returns {GridPositionInterface[]} The places, the first again at the end.
+ */
+export const ellipseOutline = (
+  { cellSize }: GridInterface,
+  { centre, a, b, azimuth }: EllipseType,
+  points = 96
+): GridPositionInterface[] => {
+  const turn = (azimuth * Math.PI) / 180;
+
+  return Array.from({ length: points + 1 }, (_, i) => {
+    const t = (2 * Math.PI * i) / points;
+    const long = a * Math.cos(t);
+    const short = b * Math.sin(t);
+
+    return {
+      row:
+        centre.row -
+        (long * Math.cos(turn) - short * Math.sin(turn)) / cellSize.y,
+      column:
+        centre.column +
+        (long * Math.sin(turn) + short * Math.cos(turn)) / cellSize.x
+    };
+  });
+};
+
+/**
+ * A grid with only the cells whose centres are in an ellipse: the rest are
+ * missing.
+ *
+ * @param {GridInterface} grid - The grid.
+ * @param {EllipseType} ellipse - The ellipse.
+ * @returns {GridInterface} The cells in it.
+ */
+export const ellipseCells = (
+  grid: GridInterface,
+  ellipse: EllipseType
+): GridInterface =>
+  createGrid({
+    rows: grid.rows,
+    columns: grid.columns,
+    cellSize: grid.cellSize,
+    values: grid.values.map((v, i) => {
+      const { long, short } = alongAxes(grid, ellipse, {
+        row: Math.floor(i / grid.columns),
+        column: i % grid.columns
+      });
+
+      return (long / ellipse.a) ** 2 + (short / ellipse.b) ** 2 <= 1 ? v : NaN;
+    })
   });
 
 /** The height at a place between cells, from the four round it. */

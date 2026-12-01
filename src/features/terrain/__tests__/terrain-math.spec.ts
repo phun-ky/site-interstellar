@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  autoExaggeration,
   downsample,
+  ellipseCells,
+  ellipseOutline,
+  gridSquares,
   barycentric,
   fromMesh,
   linesBetween,
@@ -15,7 +17,8 @@ import {
   profileFigures,
   sectionArea,
   steepness,
-  steepShares,
+  squareIndex,
+  squareShares,
   subGrid,
   niceInterval,
   terrainStats,
@@ -148,24 +151,6 @@ describe('makeProjector', () => {
         }
       }
     }
-  });
-});
-
-describe('autoExaggeration', () => {
-  const stats = (relief: number, width: number) => ({
-    ...terrainStats(ramp),
-    min: 0,
-    max: relief,
-    width,
-    height: width
-  });
-
-  test('makes the relief about a fifth of the width, from 1 to 20', () => {
-    // Meteor Crater: 185 m over 4 km
-    assert.equal(autoExaggeration(stats(185.4, 4006)), 4);
-    assert.equal(autoExaggeration(stats(1, 4006)), 20);
-    assert.equal(autoExaggeration(stats(5000, 4006)), 1);
-    assert.equal(autoExaggeration(stats(0, 4006)), 1);
   });
 });
 
@@ -343,19 +328,72 @@ describe('steepness', () => {
   });
 });
 
-describe('steepShares', () => {
-  test('gives each mesh square the share of its cells over the limit', () => {
-    // Steep on the east half of a 4 × 4 grid, a 2 × 2 mesh of 2 × 2 blocks
+describe('gridSquares and squareIndex', () => {
+  // Lines 2 apart through 3 over a 10 × 10 mesh: squares from 1 to 9
+  const squares = gridSquares(
+    { origin: { row: 3, column: 3 }, step: { row: 2, column: 4 } },
+    { rows: 10, columns: 10 }
+  );
+
+  test('covers the mesh, part squares at its edges included', () => {
+    // Rows: -1–1, 1–3, … 7–9; columns: -5–(-1)… cut: -1–3, 3–7, 7–11
+    assert.deepEqual(
+      { first: squares.first, rows: squares.rows, columns: squares.columns },
+      { first: { row: -2, column: -1 }, rows: 5, columns: 3 }
+    );
+  });
+
+  test('finds a place’s square, and the nearest for one off them', () => {
+    assert.equal(squareIndex(squares, { row: 0, column: 0 }), 0);
+    assert.equal(squareIndex(squares, { row: 3.5, column: 8 }), 2 * 3 + 2);
+    assert.equal(squareIndex(squares, { row: 99, column: -99 }), 4 * 3);
+  });
+});
+
+describe('squareShares', () => {
+  test('gives each grid square the share of its cells over the limit', () => {
+    // Steep on the east half of a 4 × 4 grid; squares 2 cells a side
     const slopes = grid(
       4,
       4,
       Array.from({ length: 16 }, (_, i) => (i % 4 >= 2 ? Math.PI / 4 : 0))
     );
-    const shares = steepShares(slopes, { rows: 2, columns: 2 }, 2, 30);
+    const squares = gridSquares(
+      { origin: { row: 0, column: 0 }, step: { row: 2, column: 2 } },
+      { rows: 4, columns: 4 }
+    );
 
-    // The one square spans cell centres 0.5 to 2.5: rows 1 and 2, columns 1 and 2
-    close(shares[0]!, 0.5);
-    assert.deepEqual([...shares.slice(1)], [0, 0, 0]);
+    assert.deepEqual([...squareShares(slopes, squares, 1, 30)], [0, 1, 0, 1]);
+  });
+});
+
+describe('ellipseOutline and ellipseCells', () => {
+  // 10 m cells; 30 m by 10 m half axes, the long one east–west
+  const flat = grid(
+    11,
+    11,
+    Array.from({ length: 121 }, () => 1)
+  );
+  const ellipse = { centre: { row: 5, column: 5 }, a: 30, b: 10, azimuth: 90 };
+
+  test('puts the outline on the ends of its axes', () => {
+    const outline = ellipseOutline(flat, ellipse, 4);
+
+    close(outline[0]!.column, 8);
+    close(outline[0]!.row, 5);
+    close(outline[1]!.column, 5);
+    // The short axis, a quarter turn on: south
+    close(outline[1]!.row, 6);
+    assert.equal(outline.length, 5);
+  });
+
+  test('keeps only the cells inside', () => {
+    const inside = ellipseCells(flat, ellipse).values.filter(
+      (v) => !Number.isNaN(v)
+    );
+
+    // Row 5: columns 2 to 8; rows 4 and 6 touch it at column 5 only
+    assert.equal(inside.length, 7 + 1 + 1);
   });
 });
 
