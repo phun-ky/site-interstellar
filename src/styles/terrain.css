@@ -370,7 +370,8 @@ body.int {
   font-size: 11px;
 }
 
-.int.mc-terrain-credit a {
+.int.mc-terrain-credit a,
+.int.mc-terrain-marks a {
   color: var(--int-color-teal);
 }
 

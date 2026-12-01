@@ -16,6 +16,7 @@ import {
   type SharesType,
   type TerrainColorsType
 } from './draw-terrain';
+import ROUTES_JSON from './routes.json';
 import {
   loadHeights,
   siteCell,
@@ -31,7 +32,7 @@ import {
   gridSquares,
   niceInterval,
   NO_ZOOM,
-  profile,
+  pathProfile,
   profileFigures,
   sectionArea,
   squareShares,
@@ -100,6 +101,23 @@ const coordinates = ({
 
 type ClicksType = 'select' | 'profile' | 'viewpoint';
 
+/**
+ * A rover's route at a site, made by `scripts/terrain/make-routes.mjs`:
+ * how far it has driven, in m, over which sols, and its points as latitude
+ * and longitude, in degrees. Imported here, not with the sites, which the
+ * map's page loads too.
+ */
+type RouteType = {
+  name: string;
+  driven: number;
+  /** The first and last. */
+  sols: number[];
+  points: number[][];
+  credit: { text: string; url: string };
+};
+
+const ROUTES = ROUTES_JSON as Record<string, RouteType>;
+
 type LoadedType = {
   site: TerrainSiteType;
   grid: GridInterface;
@@ -110,6 +128,8 @@ type LoadedType = {
   relief: OffscreenCanvas | null;
   /** Slopes, in radians, a cell to a cell. */
   slopes: GridInterface;
+  /** The site's rover route, if it has one, on the grid. */
+  route: (RouteType & { path: GridPositionInterface[] }) | null;
   /** What's slow to work out, by kind, kept for the inputs it was made from. */
   cache: Record<string, { key: string; value: unknown }>;
   /** Marked areas, such as a landing ellipse, with their outlines. */
@@ -149,6 +169,9 @@ const state = {
   slopeLimit: DEFAULT_SLOPE_LIMIT,
   /** What a click on the terrain does. */
   clicks: 'select' as ClicksType,
+  showRoute: true,
+  /** Whether the profile is along the route, not between two clicks. */
+  profileIsRoute: false,
   /** Whether to light the ground seen from the viewpoint. */
   showSeen: false,
   /** Where the ground is seen from, on the full grid; null is the first marked place. */
@@ -292,7 +315,8 @@ const createTerrainView = (): HTMLElement => {
       ['terrainGrid', 'Grid lines'],
       ['terrainContours', 'Contour lines'],
       ['terrainSteep', 'Steep ground'],
-      ['terrainSeen', 'Visible ground']
+      ['terrainSeen', 'Visible ground'],
+      ['terrainRoute', 'Rover route']
     ]
       .map(
         ([id, label]) =>
@@ -392,6 +416,7 @@ const createTerrainView = (): HTMLElement => {
     make('div', '', 'mc-terrain-profile', 'terrainProfileChart'),
     make('dl', '', 'mc-terrain-facts', 'terrainProfile'),
     button('Clear profile', 'terrainProfileClear'),
+    button('Profile the route', 'terrainRouteProfile'),
     make('h2', 'Viewpoint', 'mc-terrain-heading'),
     make('dl', '', 'mc-terrain-facts', 'terrainViewpoint'),
     make('h2', 'Key items', 'mc-terrain-heading'),
@@ -542,6 +567,7 @@ const render = (): void => {
       })
     : null;
   const outlines = loaded.ellipses.map(({ outline }) => outline);
+  const routes = state.showRoute && loaded.route ? [loaded.route.path] : [];
 
   if (state.view === '3d') {
     state.pick = drawTerrain3d(context, size, {
@@ -561,6 +587,7 @@ const render = (): void => {
       viewpoint: state.showSeen ? viewpointOf(loaded) : null,
       profile: state.profile,
       outlines,
+      routes,
       zoom: state.zoom,
       colors
     });
@@ -574,6 +601,7 @@ const render = (): void => {
       viewpoint: state.showSeen ? viewpointOf(loaded) : null,
       profile: state.profile,
       outlines,
+      routes,
       mesh: loaded.mesh,
       factor: loaded.factor,
       showGrid: state.showGrid,
@@ -693,6 +721,7 @@ const setViewpoint = (place: GridPositionInterface): void => {
 const addProfileEnd = (place: GridPositionInterface): void => {
   state.profile =
     state.profile.length === 1 ? [state.profile[0]!, place] : [place];
+  state.profileIsRoute = false;
 };
 const degrees = (value: number) => `${number.format(value)}°`;
 /** A profile's heights as a line over its length, with the ground below shaded. */
@@ -783,7 +812,7 @@ const describeProfile = (loaded: LoadedType): void => {
     return;
   }
 
-  const points = profile(loaded.grid, from, to);
+  const points = pathProfile(loaded.grid, state.profile);
   const { length, rise, highest, lowest, steepest } = profileFigures(points);
 
   // Numbers only, so it's safe as markup
@@ -852,6 +881,9 @@ const update = (): void => {
   byId<HTMLInputElement>('terrainGrid').checked = state.showGrid;
   byId<HTMLInputElement>('terrainSteep').checked = state.showSteep;
   byId<HTMLInputElement>('terrainSeen').checked = state.showSeen;
+  byId<HTMLInputElement>('terrainRoute').checked = state.showRoute;
+  byId<HTMLInputElement>('terrainRoute').disabled = !loaded?.route;
+  byId<HTMLButtonElement>('terrainRouteProfile').disabled = !loaded?.route;
   byId<HTMLSelectElement>('terrainEyeHeight').value = String(state.eyeHeight);
   byId<HTMLSelectElement>('terrainSlopeLimit').value = String(state.slopeLimit);
   byId<HTMLSelectElement>('terrainSectionSize').value = String(
@@ -910,7 +942,9 @@ const update = (): void => {
  * Fills the key items: the marked places, and the marked areas with their
  * share of steep ground, which follows the slope limit.
  */
-const describeMarks = ({ site, grid, slopes, markers, ellipses }: LoadedType) =>
+const describeMarks = (loaded: LoadedType) => {
+  const { site, grid, slopes, markers, ellipses, route } = loaded;
+
   byId('terrainMarks').replaceChildren(
     ...markers.map(({ name, position }) => {
       const item = make('li');
@@ -965,8 +999,45 @@ const describeMarks = ({ site, grid, slopes, markers, ellipses }: LoadedType) =>
 
         return item;
       }
-    )
+    ),
+    ...(route ? [describeRoute(loaded, route)] : [])
   );
+};
+/** A route's key item: how far it has gone, and the ground along it. */
+const describeRoute = (
+  loaded: LoadedType,
+  { name, driven, sols, path, credit }: NonNullable<LoadedType['route']>
+) => {
+  const item = make('li');
+  const link = make<HTMLAnchorElement>('a', credit.text);
+  // The heights along it don't change, so they're worked out once
+  const { rise, highest, lowest, steepest, start } = remember(
+    loaded,
+    'route',
+    name,
+    () => {
+      const points = pathProfile(loaded.grid, path);
+
+      return { ...profileFigures(points), start: points[0]!.height };
+    }
+  );
+  const source = make('span', 'Route: ');
+
+  link.href = credit.url;
+  source.append(link);
+  item.append(
+    make('b', name),
+    make('span', `${distance(driven)} driven, sols ${sols[0]} to ${sols[1]}`),
+    make(
+      'span',
+      `From ${metres(start)} to ${metres(start + rise)}, between ${metres(lowest)} and ${metres(highest)}`
+    ),
+    make('span', `Steepest grade ${degrees(steepest)}`),
+    source
+  );
+
+  return item;
+};
 /** Fills the interval menu and the info column for a newly loaded site. */
 const describe = (loaded: LoadedType): void => {
   const { site, stats, grid } = loaded;
@@ -1054,6 +1125,14 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       markers,
       relief: null,
       slopes: slopeGrid(grid),
+      route: ROUTES[site.id]
+        ? {
+            ...ROUTES[site.id]!,
+            path: ROUTES[site.id]!.points.map(([latitude, longitude]) =>
+              siteCell(site, latitude!, longitude!)
+            )
+          }
+        : null,
       cache: {},
       ellipses: (site.ellipses ?? []).map(
         ({ name, latitude, longitude, length, width, azimuth }) => {
@@ -1083,6 +1162,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.zoom = NO_ZOOM;
     state.hover = null;
     state.profile = [];
+    state.profileIsRoute = false;
     state.viewpoint = null;
     selectFirst(state.loaded);
     describe(state.loaded);
@@ -1171,7 +1251,11 @@ const writeAddress = (): void => {
       params.set('select', `${round(row)},${round(column)}`);
     }
 
-    if (state.profile.length) {
+    if (!state.showRoute) params.set('route', 'off');
+
+    if (state.profileIsRoute) {
+      params.set('profile', 'route');
+    } else if (state.profile.length) {
       params.set(
         'profile',
         state.profile
@@ -1277,6 +1361,13 @@ const readAddress = (loaded: LoadedType, params: URLSearchParams): void => {
     ];
   }
 
+  if (params.get('profile') === 'route' && loaded.route) {
+    state.profile = loaded.route.path;
+    state.profileIsRoute = true;
+  }
+
+  state.showRoute = params.get('route') !== 'off';
+
   state.showSeen = params.get('visible') === 'on';
 
   if (viewpoint) state.viewpoint = place(viewpoint);
@@ -1344,6 +1435,10 @@ const wire = (root: HTMLElement): void => {
 
     if (target.id === 'terrainSteep') {
       state.showSteep = (target as HTMLInputElement).checked;
+    }
+
+    if (target.id === 'terrainRoute') {
+      state.showRoute = (target as HTMLInputElement).checked;
     }
 
     if (target.id === 'terrainSeen') {
@@ -1415,6 +1510,14 @@ const wire = (root: HTMLElement): void => {
   });
   byIdIn(root, 'terrainProfileClear').addEventListener('click', () => {
     state.profile = [];
+    state.profileIsRoute = false;
+    update();
+  });
+  byIdIn(root, 'terrainRouteProfile').addEventListener('click', () => {
+    if (!state.loaded?.route) return;
+
+    state.profile = state.loaded.route.path;
+    state.profileIsRoute = true;
     update();
   });
   byIdIn(root, 'terrainZoomOut').addEventListener('click', () =>

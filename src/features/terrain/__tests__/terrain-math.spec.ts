@@ -13,6 +13,7 @@ import {
   linesBetween,
   makeProjector,
   NO_ZOOM,
+  pathProfile,
   profile,
   profileFigures,
   sectionArea,
@@ -413,6 +414,27 @@ describe('profile', () => {
     assert.equal(points.length, 4);
     close(points.at(-1)!.distance, 25);
     close(points.at(-1)!.height - points[0]!.height, 2.5);
+  });
+});
+
+describe('pathProfile', () => {
+  test('goes on from leg to leg, without the corners twice', () => {
+    // East 20 m, rising 2 m, then south 10 m on the level
+    const points = pathProfile(ramp, [
+      { row: 1, column: 0 },
+      { row: 1, column: 2 },
+      { row: 2, column: 2 }
+    ]);
+
+    assert.deepEqual(
+      points.map(({ distance, height }) => [distance, height]),
+      [
+        [0, 0],
+        [10, 1],
+        [20, 2],
+        [30, 2]
+      ]
+    );
   });
 });
 

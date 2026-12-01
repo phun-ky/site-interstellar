@@ -89,14 +89,16 @@ const drawMarker = (
 /**
  * A profile's line on the ground, and dots at its ends: a dot alone while
  * it has one end. Drawn over everything, so nearer ground doesn't hide it.
+ * A straight one is sampled, so it follows the ground in 3D; a path, such
+ * as a route, goes through its points.
  */
 const drawProfile = (
   context: CanvasRenderingContext2D,
   toCanvas: (position: GridPositionInterface) => { x: number; y: number },
-  ends: GridPositionInterface[],
+  path: GridPositionInterface[],
   colors: TerrainColorsType
 ): void => {
-  const [a, b] = ends;
+  const [a, b] = path;
 
   if (!a) return;
 
@@ -106,19 +108,23 @@ const drawProfile = (
   context.lineWidth = 2;
   context.beginPath();
 
-  // Sampled, so it follows the ground in 3D
-  for (let i = 0; b && i <= 64; i++) {
-    const { x, y } = toCanvas({
-      row: a.row + ((b.row - a.row) * i) / 64,
-      column: a.column + ((b.column - a.column) * i) / 64
-    });
+  const line =
+    path.length === 2
+      ? Array.from({ length: 65 }, (_, i) => ({
+          row: a.row + ((b!.row - a.row) * i) / 64,
+          column: a.column + ((b!.column - a.column) * i) / 64
+        }))
+      : path;
+
+  for (const position of line) {
+    const { x, y } = toCanvas(position);
 
     context.lineTo(x, y);
   }
 
   context.stroke();
 
-  for (const end of ends) {
+  for (const end of [a, ...(b ? [path.at(-1)!] : [])]) {
     const { x, y } = toCanvas(end);
 
     context.beginPath();
@@ -128,19 +134,24 @@ const drawProfile = (
 
   context.restore();
 };
-/** Outlines of marked areas, such as a landing ellipse: dashed, over everything. */
-const drawOutlines = (
+/**
+ * Lines on the ground in the marker colour, over everything: marked areas'
+ * outlines, such as a landing ellipse, dashed, and routes, solid.
+ */
+const drawLines = (
   context: CanvasRenderingContext2D,
   toCanvas: (position: GridPositionInterface) => { x: number; y: number },
-  outlines: GridPositionInterface[][],
-  colors: TerrainColorsType
+  lines: GridPositionInterface[][],
+  colors: TerrainColorsType,
+  dashed: boolean
 ): void => {
   context.save();
   context.strokeStyle = colors.marker;
-  context.lineWidth = 1.5;
-  context.setLineDash([6, 4]);
+  context.lineWidth = dashed ? 1.5 : 2;
+  context.lineJoin = 'round';
+  context.setLineDash(dashed ? [6, 4] : []);
 
-  for (const outline of outlines) {
+  for (const outline of lines) {
     context.beginPath();
 
     for (const position of outline) {
@@ -227,6 +238,8 @@ export type Draw3dOptionsType = {
   profile: GridPositionInterface[];
   /** Marked areas' outlines, on the full grid. */
   outlines: GridPositionInterface[][];
+  /** Routes driven, on the full grid. */
+  routes: GridPositionInterface[][];
   zoom: ZoomType;
   colors: TerrainColorsType;
 };
@@ -260,6 +273,7 @@ export const drawTerrain3d = (
     viewpoint,
     profile,
     outlines: areaOutlines,
+    routes,
     zoom,
     colors
   }: Draw3dOptionsType
@@ -594,7 +608,8 @@ export const drawTerrain3d = (
   const onGround = (position: GridPositionInterface) =>
     project(position, heightAt(grid, position));
 
-  drawOutlines(context, onGround, areaOutlines, colors);
+  drawLines(context, onGround, areaOutlines, colors, true);
+  drawLines(context, onGround, routes, colors, false);
   drawProfile(context, onGround, profile, colors);
 
   if (viewpoint) drawViewpoint(context, onGround(viewpoint), colors);
@@ -658,6 +673,7 @@ export type Draw2dOptionsType = {
   viewpoint: GridPositionInterface | null;
   profile: GridPositionInterface[];
   outlines: GridPositionInterface[][];
+  routes: GridPositionInterface[][];
   /** The 3D view's mesh, which the grid lines follow, as there. */
   mesh: GridInterface;
   factor: number;
@@ -769,6 +785,7 @@ export const drawTerrain2d = (
     viewpoint,
     profile,
     outlines,
+    routes,
     mesh,
     factor,
     showGrid,
@@ -919,7 +936,8 @@ export const drawTerrain2d = (
     drawMarker(context, x, y, name, colors);
   }
 
-  drawOutlines(context, toCanvas, outlines, colors);
+  drawLines(context, toCanvas, outlines, colors, true);
+  drawLines(context, toCanvas, routes, colors, false);
   drawProfile(context, toCanvas, profile, colors);
 
   if (viewpoint) drawViewpoint(context, toCanvas(viewpoint), colors);

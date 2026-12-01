@@ -669,6 +669,35 @@ export const profile = (
 };
 
 /**
+ * Heights along a path of straight legs, as `profile` gives for each, the
+ * distance going on from leg to leg.
+ *
+ * @param {GridInterface} grid - Heights in m.
+ * @param {GridPositionInterface[]} path - Its points, on the grid: two or more.
+ * @returns {ProfilePointType[]} Each sample's distance from the start, in m, and height.
+ */
+export const pathProfile = (
+  grid: GridInterface,
+  path: GridPositionInterface[]
+): ProfilePointType[] => {
+  const points: ProfilePointType[] = [];
+
+  let along = 0;
+
+  path.slice(1).forEach((to, i) => {
+    const leg = profile(grid, path[i]!, to);
+
+    for (const { distance, height } of i ? leg.slice(1) : leg) {
+      points.push({ distance: along + distance, height });
+    }
+
+    along += leg.at(-1)!.distance;
+  });
+
+  return points;
+};
+
+/**
  * A profile's figures: its length, the rise from start to end, its highest
  * and lowest points, and its steepest grade between samples.
  *

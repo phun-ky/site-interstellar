@@ -471,6 +471,50 @@ test.describe('on a desktop', () => {
     await expect(figure('Where')).toHaveText((await selected.textContent())!);
   });
 
+  test('draws Perseverance’s route at Jezero, and profiles it', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const route = page.locator('#terrainMarks li', {
+      hasText: 'Perseverance’s route'
+    });
+    const figures = page.locator('#terrainProfile');
+
+    await expect(route).toContainText('45.2 km driven, sols 14 to 2022');
+    await expect(route).toContainText(/Steepest grade [\d.]+°/);
+    await expect(
+      route.getByRole('link', { name: 'NASA/JPL-Caltech' })
+    ).toHaveAttribute('href', /science\.nasa\.gov/);
+    await expect(page.locator('#terrainRoute')).toBeChecked();
+
+    const drawn = await readCanvas(page);
+
+    await page.locator('label[for="terrainRoute"]').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(drawn.sum);
+    await page.locator('label[for="terrainRoute"]').click();
+
+    // Its heights, along the whole drive
+    await page.locator('#terrainRouteProfile').click();
+    await expect(figures.locator('div', { hasText: 'Length' })).toHaveText(
+      /^Length[\d.]+ km$/
+    );
+    await expect(page.locator('#terrainProfileChart polyline')).toHaveCount(1);
+    await expect(page).toHaveURL(/&profile=route$/);
+
+    await page.reload();
+    await expect(status(page)).toBeEmpty();
+    await expect(figures).toContainText('Steepest grade');
+
+    // Meteor Crater has no route
+    await page.getByLabel('Meteor Crater, Earth').check();
+    await expect(page.locator('#terrainTitle')).toHaveText('Meteor Crater');
+    await expect(page.locator('#terrainRoute')).toBeDisabled();
+    await expect(page.locator('#terrainRouteProfile')).toBeDisabled();
+    await expect(page.locator('#terrainMarks')).not.toContainText('route');
+  });
+
   test('draws a profile by two clicks, or Enter at two sections, and clears it', async ({
     page
   }) => {
@@ -572,8 +616,14 @@ test.describe('on a desktop', () => {
     );
   });
 
-  test('has no accessibility violations', async ({ page }) => {
-    await openTerrain(page);
+  test('has no accessibility violations, with every figure showing', async ({
+    page
+  }) => {
+    // Jezero, with its route, ellipse, profile, steep and visible ground
+    await openTerrain(page, 'jezero&profile=route&steep=on&visible=on');
+    await expect(page.locator('#terrainViewpoint')).toContainText(
+      'Ground seen'
+    );
 
     const { violations } = await new AxeBuilder({ page })
       .withTags([
