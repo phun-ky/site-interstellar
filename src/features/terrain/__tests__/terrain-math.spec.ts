@@ -542,6 +542,52 @@ describe('sunlit', () => {
     assert.deepEqual(row(lit), [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]);
   });
 
+  test('lights a slope from a Sun above it, at any angle to the grid', () => {
+    // 20 × 20 cells of 10 m, rising 8° towards the north-east
+    const rising = grid(
+      20,
+      20,
+      Array.from(
+        { length: 400 },
+        (_, i) =>
+          (((i % 20) * 10 + (19 - Math.floor(i / 20)) * 10) / Math.SQRT2) *
+          Math.tan((8 * Math.PI) / 180)
+      )
+    );
+    const shaded = (elevation: number) =>
+      [...sunlit(rising, { elevation, azimuth: 45 }, Infinity).values].filter(
+        (v) => v === 0
+      ).length;
+
+    // Rounding each step to the nearest cell, √2 cells away on the
+    // diagonal, put 361 of them in shadow
+    assert.equal(shaded(10), 0);
+    assert.ok(shaded(7) > 300);
+  });
+
+  test('casts mirror-image shadows from mirror-image Suns', () => {
+    const cone = grid(
+      21,
+      21,
+      Array.from({ length: 441 }, (_, i) =>
+        Math.max(0, 40 - 4 * Math.hypot(Math.floor(i / 21) - 10, (i % 21) - 10))
+      )
+    );
+
+    for (const azimuth of [30, 63.4, 100, 150]) {
+      const east = sunlit(cone, { elevation: 8, azimuth }, Infinity).values;
+      const west = sunlit(
+        cone,
+        { elevation: 8, azimuth: -azimuth },
+        Infinity
+      ).values;
+
+      for (let row = 0; row < 21; row++)
+        for (let column = 0; column < 21; column++)
+          assert.equal(east[row * 21 + column], west[row * 21 + 20 - column]);
+    }
+  });
+
   test('puts everything in shadow with the Sun set', () => {
     const lit = sunlit(wall, { elevation: -5, azimuth: 270 }, Infinity);
 

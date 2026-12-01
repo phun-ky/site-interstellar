@@ -861,9 +861,10 @@ export const sunInSky = (
 /**
  * Which cells the Sun reaches: 1 where it does, 0 in shadow, missing where
  * the grid is. From each cell the line to the Sun is followed a cell at a
- * time until it is higher than any ground; a cell is in shadow where
- * ground on the way rises above it. The body's curve drops far ground. With
- * the Sun set, every cell is in shadow.
+ * time until it is higher than any ground, with the ground's height at
+ * exactly that point, between cells; a cell is in shadow where ground on
+ * the way rises above it. The body's curve drops far ground. With the Sun
+ * set, every cell is in shadow.
  *
  * @param {GridInterface} grid - Heights in m.
  * @param {{ elevation: number, azimuth: number }} sun - The Sun's height and direction, in degrees.
@@ -895,17 +896,26 @@ export const sunlit = (
     const row0 = Math.floor(i / columns);
     const column0 = i % columns;
 
+    // At exactly d along the ray, not at the nearest cell, which can be
+    // farther, or to one side of a mirror-image ray and not the other
     for (let n = 1; ; n++) {
-      const row = Math.round(row0 + dr * n);
-      const column = Math.round(column0 + dc * n);
+      const row = row0 + dr * n;
+      const column = column0 + dc * n;
       const d = n * step;
       const ray = v + d * rise + (d * d) / (2 * radius);
 
-      if (row < 0 || column < 0 || row >= rows || column >= columns) return 1;
+      if (
+        row < -0.5 ||
+        column < -0.5 ||
+        row > rows - 0.5 ||
+        column > columns - 0.5
+      )
+        return 1;
 
       if (ray > highest) return 1;
 
-      if (values[row * columns + column]! > ray) return 0;
+      // Missing ground casts no shadow: NaN isn't above the ray
+      if (heightBetween(grid, { row, column }) > ray) return 0;
     }
   });
 
