@@ -4,31 +4,21 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  downsample,
-  ellipseCells,
-  ellipseOutline,
   gridSquares,
   barycentric,
   fromMesh,
   linesBetween,
   makeProjector,
   NO_ZOOM,
-  pathProfile,
-  profile,
-  profileFigures,
   sectionArea,
   steepness,
   squareIndex,
   squareMeans,
   squareShares,
-  subGrid,
-  sunInSky,
-  sunlit,
   niceInterval,
   terrainStats,
   toMesh,
   unzoomPoint,
-  viewshed,
   zoomAbout,
   zoomPoint
 } from '../terrain-math';
@@ -43,26 +33,6 @@ const ramp = grid(
   4,
   Array.from({ length: 16 }, (_, i) => i % 4)
 );
-
-describe('downsample', () => {
-  test('takes block means, leaving out missing cells, with larger cells', () => {
-    const coarse = downsample(
-      grid(4, 4, [1, 3, 10, NaN, 5, 7, NaN, NaN, 0, 0, 2, 2, 0, 0, 2, 2]),
-      2
-    );
-
-    assert.deepEqual([...coarse.values], [4, 10, 0, 2]);
-    assert.deepEqual(coarse.cellSize, { x: 20, y: 20 });
-  });
-
-  test('leaves out a partial block at the far edges, and a block with no values is missing', () => {
-    const coarse = downsample(grid(3, 3, Array(9).fill(NaN)), 2);
-
-    assert.equal(coarse.rows, 1);
-    assert.equal(coarse.columns, 1);
-    assert.ok(Number.isNaN(coarse.values[0]!));
-  });
-});
 
 describe('terrainStats', () => {
   test('finds the extremes, the ground covered and the mean slope', () => {
@@ -246,23 +216,6 @@ describe('fromMesh', () => {
   });
 });
 
-describe('subGrid', () => {
-  test('takes the cells whose centres are in the section', () => {
-    const part = subGrid(
-      grid(
-        4,
-        4,
-        Array.from({ length: 16 }, (_, i) => i)
-      ),
-      { row0: 0.5, row1: 2, column0: -1, column1: 1.5 }
-    );
-
-    assert.equal(part.rows, 2);
-    assert.equal(part.columns, 2);
-    assert.deepEqual([...part.values], [4, 5, 8, 9]);
-  });
-});
-
 describe('barycentric', () => {
   const triangle = [
     { x: 0, y: 0 },
@@ -375,118 +328,6 @@ describe('squareShares', () => {
   });
 });
 
-describe('ellipseOutline and ellipseCells', () => {
-  // 10 m cells; 30 m by 10 m half axes, the long one east–west
-  const flat = grid(
-    11,
-    11,
-    Array.from({ length: 121 }, () => 1)
-  );
-  const ellipse = { centre: { row: 5, column: 5 }, a: 30, b: 10, azimuth: 90 };
-
-  test('puts the outline on the ends of its axes', () => {
-    const outline = ellipseOutline(flat, ellipse, 4);
-
-    close(outline[0]!.column, 8);
-    close(outline[0]!.row, 5);
-    close(outline[1]!.column, 5);
-    // The short axis, a quarter turn on: south
-    close(outline[1]!.row, 6);
-    assert.equal(outline.length, 5);
-  });
-
-  test('keeps only the cells inside', () => {
-    const inside = ellipseCells(flat, ellipse).values.filter(
-      (v) => !Number.isNaN(v)
-    );
-
-    // Row 5: columns 2 to 8; rows 4 and 6 touch it at column 5 only
-    assert.equal(inside.length, 7 + 1 + 1);
-  });
-});
-
-describe('profile', () => {
-  test('samples heights about a cell apart, between cells', () => {
-    // ramp rises 1 m a 10 m cell to the east
-    const points = profile(
-      ramp,
-      { row: 1, column: 0 },
-      { row: 1, column: 2.5 }
-    );
-
-    assert.equal(points.length, 4);
-    close(points.at(-1)!.distance, 25);
-    close(points.at(-1)!.height - points[0]!.height, 2.5);
-  });
-});
-
-describe('pathProfile', () => {
-  test('goes on from leg to leg, without the corners twice', () => {
-    // East 20 m, rising 2 m, then south 10 m on the level
-    const points = pathProfile(ramp, [
-      { row: 1, column: 0 },
-      { row: 1, column: 2 },
-      { row: 2, column: 2 }
-    ]);
-
-    assert.deepEqual(
-      points.map(({ distance, height }) => [distance, height]),
-      [
-        [0, 0],
-        [10, 1],
-        [20, 2],
-        [30, 2]
-      ]
-    );
-  });
-});
-
-describe('profileFigures', () => {
-  test('gives the length, rise, extremes and steepest grade', () => {
-    const figures = profileFigures([
-      { distance: 0, height: 5 },
-      { distance: 10, height: 15 },
-      { distance: 20, height: 12 }
-    ]);
-
-    assert.deepEqual(
-      { ...figures, steepest: Math.round(figures.steepest) },
-      { length: 20, rise: 7, highest: 15, lowest: 5, steepest: 45 }
-    );
-  });
-});
-
-describe('viewshed', () => {
-  // 3 rows of 10 m cells, flat but for a 10 m wall down column 5
-  const wall = grid(
-    3,
-    11,
-    Array.from({ length: 33 }, (_, i) => (i % 11 === 5 ? 10 : 0))
-  );
-  const row = (seen: { values: ArrayLike<number> }, r: number) =>
-    Array.from(seen.values).slice(r * 11, r * 11 + 11);
-
-  test('sees up to and onto a wall, and not behind it', () => {
-    const seen = viewshed(wall, { row: 1, column: 0 }, 2, Infinity);
-
-    assert.deepEqual(row(seen, 1), [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
-  });
-
-  test('sees over it from higher up', () => {
-    const seen = viewshed(wall, { row: 1, column: 0 }, 100, Infinity);
-
-    assert.deepEqual(row(seen, 1), Array(11).fill(1));
-  });
-
-  test('loses flat ground past the horizon on a small body', () => {
-    // From 2 m up, the horizon is √(2Rh) = 20 m away on a 100 m body
-    const flat = grid(3, 11, Array(33).fill(0));
-    const seen = viewshed(flat, { row: 1, column: 0 }, 2, 100);
-
-    assert.deepEqual(row(seen, 1), [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-  });
-});
-
 describe('squareMeans', () => {
   test('gives each grid square the mean of its cells', () => {
     const squares = gridSquares(
@@ -496,101 +337,5 @@ describe('squareMeans', () => {
 
     // ramp: columns 0 to 3 are 0 to 3 m
     assert.deepEqual([...squareMeans(ramp, squares, 1)], [0.5, 2.5, 0.5, 2.5]);
-  });
-});
-
-describe('sunInSky', () => {
-  const overhead = { latitude: 0, longitude: 0 };
-
-  test('is overhead under the subsolar point, at noon', () => {
-    const sky = sunInSky(overhead, overhead);
-
-    close(sky.elevation, 90);
-    close(sky.localTime, 12);
-  });
-
-  test('is setting in the west a quarter turn east of it', () => {
-    const sky = sunInSky({ latitude: 0, longitude: 90 }, overhead);
-
-    close(sky.elevation, 0);
-    close(sky.azimuth, 270);
-    close(sky.localTime, 18);
-  });
-
-  test('is in the south at noon north of it', () => {
-    const sky = sunInSky({ latitude: 40, longitude: 0 }, overhead);
-
-    close(sky.elevation, 50);
-    close(sky.azimuth, 180);
-  });
-});
-
-describe('sunlit', () => {
-  // 3 rows of 10 m cells, flat but for a 10 m wall down column 5
-  const wall = grid(
-    3,
-    11,
-    Array.from({ length: 33 }, (_, i) => (i % 11 === 5 ? 10 : 0))
-  );
-  const row = (lit: { values: ArrayLike<number> }) =>
-    Array.from(lit.values).slice(11, 22);
-
-  test('casts a wall’s shadow away from a low Sun', () => {
-    // From the west, 30° up: the 10 m wall's shadow is 17 m long
-    const lit = sunlit(wall, { elevation: 30, azimuth: 270 }, Infinity);
-
-    assert.deepEqual(row(lit), [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]);
-  });
-
-  test('lights a slope from a Sun above it, at any angle to the grid', () => {
-    // 20 × 20 cells of 10 m, rising 8° towards the north-east
-    const rising = grid(
-      20,
-      20,
-      Array.from(
-        { length: 400 },
-        (_, i) =>
-          (((i % 20) * 10 + (19 - Math.floor(i / 20)) * 10) / Math.SQRT2) *
-          Math.tan((8 * Math.PI) / 180)
-      )
-    );
-    const shaded = (elevation: number) =>
-      [...sunlit(rising, { elevation, azimuth: 45 }, Infinity).values].filter(
-        (v) => v === 0
-      ).length;
-
-    // Rounding each step to the nearest cell, √2 cells away on the
-    // diagonal, put 361 of them in shadow
-    assert.equal(shaded(10), 0);
-    assert.ok(shaded(7) > 300);
-  });
-
-  test('casts mirror-image shadows from mirror-image Suns', () => {
-    const cone = grid(
-      21,
-      21,
-      Array.from({ length: 441 }, (_, i) =>
-        Math.max(0, 40 - 4 * Math.hypot(Math.floor(i / 21) - 10, (i % 21) - 10))
-      )
-    );
-
-    for (const azimuth of [30, 63.4, 100, 150]) {
-      const east = sunlit(cone, { elevation: 8, azimuth }, Infinity).values;
-      const west = sunlit(
-        cone,
-        { elevation: 8, azimuth: -azimuth },
-        Infinity
-      ).values;
-
-      for (let row = 0; row < 21; row++)
-        for (let column = 0; column < 21; column++)
-          assert.equal(east[row * 21 + column], west[row * 21 + 20 - column]);
-    }
-  });
-
-  test('puts everything in shadow with the Sun set', () => {
-    const lit = sunlit(wall, { elevation: -5, azimuth: 270 }, Infinity);
-
-    assert.deepEqual(row(lit), Array(11).fill(0));
   });
 });

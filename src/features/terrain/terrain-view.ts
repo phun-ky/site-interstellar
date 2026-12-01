@@ -1,11 +1,20 @@
 import { MILLISECONDS_PER_DAY } from '@interstellar-tools/constants';
 import {
   contourLevels,
+  cropGrid,
+  downsampleGrid,
+  ellipseCells,
+  ellipseOutline,
   gridValueAt,
   hillshadeGrid,
+  pathProfile,
+  profileStats,
   slopeGrid,
+  sunlitGrid,
+  viewshedGrid,
   type GridInterface,
-  type GridPositionInterface
+  type GridPositionInterface,
+  type GroundEllipseInterface
 } from '@interstellar-tools/maps';
 import type { Radians } from '@interstellar-tools/types';
 
@@ -29,31 +38,22 @@ import {
 } from './sites';
 import { sunAt, type SunType } from './sun';
 import {
-  downsample,
-  ellipseCells,
-  ellipseOutline,
   fromMesh,
   gridSquares,
   niceInterval,
   NO_ZOOM,
-  pathProfile,
-  profileFigures,
   sectionArea,
   squareMeans,
   squareShares,
   steepness,
-  subGrid,
-  sunlit,
   terrainStats,
   toMesh,
   zoomAbout,
   type CameraType,
-  type EllipseType,
   type GridLinesType,
   type SectionType,
   type TerrainStatsType,
-  type ZoomType,
-  viewshed
+  type ZoomType
 } from './terrain-math';
 
 /** The most mesh cells along a side in the 3D view, to keep turning smooth. */
@@ -147,7 +147,7 @@ type LoadedType = {
     latitude: number;
     longitude: number;
     turnPublished: boolean;
-    ellipse: EllipseType;
+    ellipse: GroundEllipseInterface;
     outline: GridPositionInterface[];
   }[];
 };
@@ -696,14 +696,24 @@ const seenKey = (loaded: LoadedType) => {
 };
 /** The ground seen from the viewpoint, a cell to a cell. */
 const seenGround = (loaded: LoadedType) =>
-  remember(loaded, 'seen', seenKey(loaded), () =>
-    viewshed(
-      loaded.grid,
-      viewpointOf(loaded),
-      state.eyeHeight,
-      loaded.site.projection.R
-    )
-  );
+  remember(loaded, 'seen', seenKey(loaded), () => {
+    try {
+      return viewshedGrid(
+        loaded.grid,
+        viewpointOf(loaded),
+        state.eyeHeight,
+        loaded.site.projection.R
+      );
+    } catch {
+      // On a missing cell there's no ground to stand on: nothing is seen
+      return {
+        ...loaded.grid,
+        values: loaded.grid.values.map((v) =>
+          Number.isNaN(v) || v === loaded.grid.noData ? NaN : 0
+        )
+      };
+    }
+  });
 /** The moment the Sun is shown at. */
 const sunMoment = (loaded: LoadedType) =>
   new Date(
@@ -724,10 +734,15 @@ const sunOf = (loaded: LoadedType): SunType | null =>
       sunMoment(loaded)
     )
   );
-/** Which cells the Sun reaches at the moment shown: see `sunlit`. */
+/** Which cells the Sun reaches at the moment shown: see `sunlitGrid`. */
 const litOf = (loaded: LoadedType, sun: SunType) =>
   remember(loaded, 'lit', sunKey(), () =>
-    sunlit(loaded.grid, sun, loaded.site.projection.R)
+    sunlitGrid(
+      loaded.grid,
+      (sun.azimuth * DEG) as Radians,
+      (sun.elevation * DEG) as Radians,
+      loaded.site.projection.R
+    )
   );
 /**
  * The Sun's light on each cell, 0 to 1: how square on to it the ground
@@ -772,7 +787,9 @@ const startSun = (loaded: LoadedType): void => {
 
   const start = sunOf(loaded);
 
-  state.sunPart = start ? ((((15 - start.localTime) % 24) + 24) % 24) / 24 : 0;
+  state.sunPart = start
+    ? ((((15 - start.localSolarTime) % 24) + 24) % 24) / 24
+    : 0;
 };
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 /** A local time in hours as hh:mm. */
@@ -787,7 +804,7 @@ const describeSun = (loaded: LoadedType): void => {
   const sun = state.showSun ? sunOf(loaded) : null;
 
   byId<HTMLOutputElement>('terrainSunTimeOut').value =
-    state.sunDay && sun ? `${clock(sun.localTime)} local` : '';
+    state.sunDay && sun ? `${clock(sun.localSolarTime)} local` : '';
 
   if (!state.showSun) {
     out.replaceChildren(fact('Sun', 'Turn on Sunlight to light the terrain'));
@@ -811,7 +828,7 @@ const describeSun = (loaded: LoadedType): void => {
       'Moment',
       `${sunMoment(loaded).toISOString().slice(0, 16).replace('T', ' ')} UTC`
     ),
-    fact('Local solar time', clock(sun.localTime)),
+    fact('Local solar time', clock(sun.localSolarTime)),
     ...(sun.elevation > 0
       ? [
           fact('Sun height', degrees(sun.elevation)),
@@ -995,7 +1012,7 @@ const describeProfile = (loaded: LoadedType): void => {
   }
 
   const points = pathProfile(loaded.grid, state.profile);
-  const { length, rise, highest, lowest, steepest } = profileFigures(points);
+  const { length, rise, highest, lowest, steepestGrade } = profileStats(points);
 
   // Numbers only, so it's safe as markup
   chart.innerHTML = profileChart(points, highest, lowest);
@@ -1004,7 +1021,7 @@ const describeProfile = (loaded: LoadedType): void => {
     fact('Rise', `${rise < 0 ? '−' : '+'}${metres(Math.abs(rise))}`),
     fact('Highest point', metres(highest)),
     fact('Lowest point', metres(lowest)),
-    fact('Steepest grade', degrees(steepest))
+    fact('Steepest grade', degrees(steepestGrade / DEG))
   );
 };
 /** Fills the selected section's figures. */
@@ -1018,9 +1035,17 @@ const describeSection = (loaded: LoadedType): void => {
   }
 
   const edges = state.selected;
-  const { min, max, meanSlope } = terrainStats(subGrid(loaded.grid, edges));
+  const rectangle = {
+    top: edges.row0,
+    bottom: edges.row1,
+    left: edges.column0,
+    right: edges.column1
+  };
+  const { min, max, meanSlope } = terrainStats(
+    cropGrid(loaded.grid, rectangle)
+  );
   const { steepest, share } = steepness(
-    subGrid(loaded.slopes, edges),
+    cropGrid(loaded.slopes, rectangle),
     state.slopeLimit
   );
   const { cellSize } = loaded.grid;
@@ -1211,8 +1236,13 @@ const describeRoute = (
     name,
     () => {
       const points = pathProfile(loaded.grid, path);
+      const { steepestGrade, ...stats } = profileStats(points);
 
-      return { ...profileFigures(points), start: points[0]!.height };
+      return {
+        ...stats,
+        steepest: steepestGrade / DEG,
+        start: points[0]!.height
+      };
     }
   );
   const source = make('span', 'Route: ');
@@ -1313,7 +1343,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.loaded = {
       site,
       grid,
-      mesh: downsample(grid, factor),
+      mesh: downsampleGrid(grid, factor),
       factor,
       stats,
       markers,
@@ -1323,9 +1353,15 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       route: ROUTES[site.id]
         ? {
             ...ROUTES[site.id]!,
-            path: ROUTES[site.id]!.points.map(([latitude, longitude]) =>
-              siteCell(site, latitude!, longitude!)
-            )
+            // On the plot: a route can run past its edge
+            path: ROUTES[site.id]!.points.map(([latitude, longitude]) => {
+              const { row, column } = siteCell(site, latitude!, longitude!);
+
+              return {
+                row: Math.min(grid.rows - 1, Math.max(0, row)),
+                column: Math.min(grid.columns - 1, Math.max(0, column))
+              };
+            })
           }
         : null,
       cache: {},
@@ -1333,9 +1369,9 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
         ({ name, latitude, longitude, length, width, azimuth }) => {
           const ellipse = {
             centre: siteCell(site, latitude, longitude),
-            a: length / 2,
-            b: width / 2,
-            azimuth: azimuth ?? 90
+            semiMajorAxis: length / 2,
+            semiMinorAxis: width / 2,
+            azimuth: ((azimuth ?? 90) * DEG) as Radians
           };
 
           return {

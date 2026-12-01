@@ -17,7 +17,7 @@ describe('sunAt', () => {
     // 90° − (35.03° − 23.44°)
     close(sun.elevation, 78.4, 0.2);
     close(sun.azimuth, 180, 1);
-    close(sun.localTime, 12, 0.05);
+    close(sun.localSolarTime, 12, 0.05);
     close(sun.day, 1, 0.001);
   });
 
@@ -30,7 +30,7 @@ describe('sunAt', () => {
       new Date('2021-02-18T20:55:00Z')
     )!;
 
-    close(sun.localTime, 15.44, 0.02);
+    close(sun.localSolarTime, 15.44, 0.02);
     close(sun.elevation, 37.02, 0.2);
     // Afternoon: in the west
     assert.ok(sun.azimuth > 180 && sun.azimuth < 360);

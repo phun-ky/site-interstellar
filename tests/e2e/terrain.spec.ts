@@ -471,6 +471,23 @@ test.describe('on a desktop', () => {
     await expect(figure('Where')).toHaveText((await selected.textContent())!);
   });
 
+  test('sees nothing from a viewpoint on a missing cell, and goes on drawing', async ({
+    page
+  }) => {
+    const errors: Error[] = [];
+
+    page.on('pageerror', (error) => errors.push(error));
+    // Jezero's one missing cell
+    await openTerrain(page, 'jezero&visible=on&viewpoint=90,141');
+
+    const figures = page.locator('#terrainViewpoint');
+
+    await expect(
+      figures.locator('div', { hasText: 'Ground seen' }).locator('dd')
+    ).toHaveText('0% of the plot');
+    expect(errors).toEqual([]);
+  });
+
   test('draws Perseverance’s route at Jezero, and profiles it', async ({
     page
   }) => {

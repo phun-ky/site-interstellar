@@ -105,8 +105,8 @@
   "dependencies": {
     "@fontsource/ibm-plex-sans-condensed": "^5.3.0",
     "@interstellar-tools/constants": "^3.0.0",
-    "@interstellar-tools/equations": "^2.0.0",
-    "@interstellar-tools/maps": "^0.13.0",
+    "@interstellar-tools/equations": "^2.3.0",
+    "@interstellar-tools/maps": "^0.14.0",
     "@interstellar-tools/temporal": "^2.0.0",
     "@interstellar-tools/types": "^3.0.0"
   },

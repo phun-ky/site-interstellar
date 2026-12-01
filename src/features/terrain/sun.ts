@@ -1,31 +1,20 @@
+import { MOONS, PLANETS } from '@interstellar-tools/constants';
 import {
-  J2000_UTC,
-  MILLISECONDS_PER_DAY,
-  MOONS,
-  PLANETS
-} from '@interstellar-tools/constants';
-import {
-  applyMatrix3,
-  computeAngle,
-  rot1,
-  subsolarPoint
+  solarDayLength,
+  stateAt,
+  subsolarPoint,
+  sunInSky,
+  type SunInSkyInterface
 } from '@interstellar-tools/equations';
-
-import {
-  getEclipticPosition,
-  OBLIQUITY
-} from '../celestial-bodies/utils/orbit-orientation';
-
-import { sunInSky, type SkyPlaceType } from './terrain-math';
+import type { DegreesType } from '@interstellar-tools/types';
 
 /** The Sun at a place and moment, and how long a solar day is there. */
-export type SunType = SkyPlaceType & {
+export type SunType = SunInSkyInterface & {
   /** The body's solar day, from noon to noon, in Earth days. */
   day: number;
 };
 
 const BODIES = [...PLANETS, ...MOONS];
-const ECLIPTIC_TO_ICRF = rot1(OBLIQUITY);
 
 /**
  * The Sun seen from a place on a planet or moon at a moment. The body is
@@ -59,27 +48,23 @@ export const sunAt = (
 
   if (!body || !iau || !orbit || !('period' in orbit)) return null;
 
-  const days = (date.getTime() - J2000_UTC.getTime()) / MILLISECONDS_PER_DAY;
-  const position = getEclipticPosition({
-    ...orbit,
-    angle: computeAngle(orbit, { value: days, unit: 'd' })
-  });
-
-  if (!position) return null;
-
-  const [x, y, z] = applyMatrix3(ECLIPTIC_TO_ICRF, position);
-
   try {
-    const subsolar = subsolarPoint(iau, [-x, -y, -z], date);
-    const turn = body.rotation!.period.value;
-    const year = orbit.period.value;
+    const { r } = stateAt(orbit, date);
+    const subsolar = subsolarPoint(iau, [-r[0], -r[1], -r[2]], date);
 
     return {
-      ...sunInSky(place, subsolar),
-      day: 1 / (1 / turn - 1 / year)
+      ...sunInSky(
+        {
+          latitude: place.latitude as DegreesType,
+          longitude: place.longitude as DegreesType
+        },
+        subsolar
+      ),
+      day: solarDayLength(body.rotation!.period.value, orbit.period.value)
     };
   } catch {
-    // Before 1972, which the rotation models don't cover
+    // Before 1972, which the rotation models don't cover, or an orbit
+    // stateAt can't place
     return null;
   }
 };
