@@ -515,6 +515,62 @@ test.describe('on a desktop', () => {
     await expect(page.locator('#terrainMarks')).not.toContainText('route');
   });
 
+  test('lights the terrain by the Sun at a moment, with its shadows', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const figures = page.locator('#terrainSunFacts');
+    const figure = (term: string) =>
+      figures.locator('div', { hasText: term }).locator('dd');
+    const unlit = await readCanvas(page);
+
+    await expect(figures).toContainText('Turn on Sunlight');
+
+    // Today, in the plot's mid-afternoon
+    await page.locator('label[for="terrainSun"]').click();
+    await expect(figure('Local solar time')).toHaveText(/^(14:5\d|15:0\d)$/);
+    await expect(page.locator('#terrainSunTimeOut')).toHaveText(/ local$/);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(unlit.sum);
+
+    // Later in the day: the Sun lower, the shadows longer
+    const afternoon = await readCanvas(page);
+    const time = page.locator('#terrainSunTime');
+    const value = Number(await time.inputValue());
+
+    await time.fill(String(Math.min(1000, value + 100)));
+    await expect(figure('Local solar time')).toHaveText(/^1[78]:\d\d$/);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(afternoon.sum);
+    await expect(page).toHaveURL(/&sun=\d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
+  });
+
+  test('opens on the Sun at Perseverance’s landing, as Mars24 has it, and at night', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero&sun=2021-02-18T20:55Z');
+
+    const figure = (term: string) =>
+      page.locator('#terrainSunFacts div', { hasText: term }).locator('dd');
+
+    await expect(page.locator('#terrainSun')).toBeChecked();
+    await expect(page.locator('#terrainSunDate')).toHaveValue('2021-02-18');
+    await expect(figure('Moment')).toHaveText('2021-02-18 20:55 UTC');
+    // Mars24 at the landing site: 15:26 local true solar time, the Sun
+    // 37.0° up, in the west. The figures are over the plot's centre, 9 km west
+    await expect(figure('Local solar time')).toHaveText('15:26');
+    await expect(figure('Sun height')).toHaveText(/^37(\.\d)?°$/);
+    await expect(figure('Sun from')).toHaveText(/^258\.\d° W$/);
+    await expect(figure('Ground in shadow')).toHaveText(/^[\d.]+%$/);
+
+    // Local midnight
+    await openTerrain(page, 'jezero&sun=2021-02-19T05:43Z');
+    await expect(figure('Sun height')).toHaveText(
+      /^Set, [\d.]+° below the horizon$/
+    );
+  });
+
   test('draws a profile by two clicks, or Enter at two sections, and clears it', async ({
     page
   }) => {

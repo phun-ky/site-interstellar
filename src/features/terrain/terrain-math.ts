@@ -499,23 +499,23 @@ export const squareIndex = (
 };
 
 /**
- * Each grid square's share of cells that pass a test, by its index: every
- * full grid cell with a value counts in the square its centre is in.
+ * Each grid square's mean of a value of its cells, by its index: every full
+ * grid cell with a value counts in the square its centre is in.
  *
  * @param {GridInterface} grid - A full grid of values, such as slopes.
  * @param {GridSquaresType} squares - The squares.
  * @param {number} factor - Full grid cells to a mesh cell.
- * @param {(value: number) => boolean} test - Whether a cell counts.
- * @returns {Float64Array} Each square's share, 0 to 1.
+ * @param {(value: number) => number} [of] - What to take the mean of. Defaults to the value.
+ * @returns {Float64Array} Each square's mean; 0 with no cells.
  */
-export const squareShares = (
+export const squareMeans = (
   grid: GridInterface,
   squares: GridSquaresType,
   factor: number,
-  test: (value: number) => boolean
+  of: (value: number) => number = (value) => value
 ): Float64Array => {
-  const passed = new Float64Array(squares.rows * squares.columns);
-  const all = new Float64Array(passed.length);
+  const sums = new Float64Array(squares.rows * squares.columns);
+  const all = new Float64Array(sums.length);
 
   grid.values.forEach((v, i) => {
     if (!Number.isFinite(v)) return;
@@ -529,12 +529,29 @@ export const squareShares = (
     );
 
     all[k]!++;
-
-    if (test(v)) passed[k]!++;
+    sums[k]! += of(v);
   });
 
-  return passed.map((n, k) => (all[k] ? n / all[k]! : 0));
+  return sums.map((sum, k) => (all[k] ? sum / all[k]! : 0));
 };
+
+/**
+ * Each grid square's share of cells that pass a test, by its index: see
+ * `squareMeans`.
+ *
+ * @param {GridInterface} grid - A full grid of values, such as slopes.
+ * @param {GridSquaresType} squares - The squares.
+ * @param {number} factor - Full grid cells to a mesh cell.
+ * @param {(value: number) => boolean} test - Whether a cell counts.
+ * @returns {Float64Array} Each square's share, 0 to 1.
+ */
+export const squareShares = (
+  grid: GridInterface,
+  squares: GridSquaresType,
+  factor: number,
+  test: (value: number) => boolean
+): Float64Array =>
+  squareMeans(grid, squares, factor, (value) => (test(value) ? 1 : 0));
 
 /**
  * An ellipse on the ground: its centre on the grid, half its axes in m,
@@ -795,4 +812,102 @@ export const viewshed = (
     cellSize,
     values: seen.map((v, i) => (Number.isNaN(grid.values[i]!) ? NaN : v))
   });
+};
+
+/** Where the Sun is in a place's sky, in degrees: see `sunInSky`. */
+export type SkyPlaceType = {
+  /** Height above the horizon: below 0, it has set. */
+  elevation: number;
+  /** Direction, clockwise from north. */
+  azimuth: number;
+  /** Local solar time, in the body's hours: 12 when the Sun is highest. */
+  localTime: number;
+};
+
+/**
+ * Where the Sun is in a place's sky, from where it is overhead on the
+ * body. The body is taken as a sphere, and the Sun as far away.
+ *
+ * @param {{ latitude: number, longitude: number }} place - The place, in degrees, longitude east.
+ * @param {{ latitude: number, longitude: number }} subsolar - Where the Sun is overhead, in degrees.
+ * @returns {SkyPlaceType} The Sun's height, direction and the local solar time.
+ */
+export const sunInSky = (
+  place: { latitude: number; longitude: number },
+  subsolar: { latitude: number; longitude: number }
+): SkyPlaceType => {
+  const rad = Math.PI / 180;
+  const phi = place.latitude * rad;
+  const delta = subsolar.latitude * rad;
+  // The Sun's hour angle: how far west of the place's meridian it is
+  const hour = (place.longitude - subsolar.longitude) * rad;
+  const elevation = Math.asin(
+    Math.sin(phi) * Math.sin(delta) +
+      Math.cos(phi) * Math.cos(delta) * Math.cos(hour)
+  );
+  const azimuth = Math.atan2(
+    -Math.cos(delta) * Math.sin(hour),
+    Math.cos(phi) * Math.sin(delta) -
+      Math.sin(phi) * Math.cos(delta) * Math.cos(hour)
+  );
+
+  return {
+    elevation: elevation / rad,
+    azimuth: (((azimuth / rad) % 360) + 360) % 360,
+    localTime: (((12 + hour / rad / 15) % 24) + 24) % 24
+  };
+};
+
+/**
+ * Which cells the Sun reaches: 1 where it does, 0 in shadow, missing where
+ * the grid is. From each cell the line to the Sun is followed a cell at a
+ * time until it is higher than any ground; a cell is in shadow where
+ * ground on the way rises above it. The body's curve drops far ground. With
+ * the Sun set, every cell is in shadow.
+ *
+ * @param {GridInterface} grid - Heights in m.
+ * @param {{ elevation: number, azimuth: number }} sun - The Sun's height and direction, in degrees.
+ * @param {number} radius - The body's radius, in m.
+ * @returns {GridInterface} The cells lit.
+ */
+export const sunlit = (
+  grid: GridInterface,
+  { elevation, azimuth }: { elevation: number; azimuth: number },
+  radius: number
+): GridInterface => {
+  const { rows, columns, cellSize, values } = grid;
+  const rad = Math.PI / 180;
+  const step = Math.min(cellSize.x, cellSize.y);
+  const rise = Math.tan(elevation * rad);
+  // Per step, in rows and columns: north is up the grid
+  const dr = (-Math.cos(azimuth * rad) * step) / cellSize.y;
+  const dc = (Math.sin(azimuth * rad) * step) / cellSize.x;
+
+  let highest = -Infinity;
+
+  for (const v of values) if (v > highest) highest = v;
+
+  const lit = Float64Array.from(values, (v, i) => {
+    if (Number.isNaN(v)) return NaN;
+
+    if (elevation <= 0) return 0;
+
+    const row0 = Math.floor(i / columns);
+    const column0 = i % columns;
+
+    for (let n = 1; ; n++) {
+      const row = Math.round(row0 + dr * n);
+      const column = Math.round(column0 + dc * n);
+      const d = n * step;
+      const ray = v + d * rise + (d * d) / (2 * radius);
+
+      if (row < 0 || column < 0 || row >= rows || column >= columns) return 1;
+
+      if (ray > highest) return 1;
+
+      if (values[row * columns + column]! > ray) return 0;
+    }
+  });
+
+  return createGrid({ rows, columns, cellSize, values: lit });
 };

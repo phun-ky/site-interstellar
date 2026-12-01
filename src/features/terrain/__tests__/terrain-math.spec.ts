@@ -19,8 +19,11 @@ import {
   sectionArea,
   steepness,
   squareIndex,
+  squareMeans,
   squareShares,
   subGrid,
+  sunInSky,
+  sunlit,
   niceInterval,
   terrainStats,
   toMesh,
@@ -481,5 +484,67 @@ describe('viewshed', () => {
     const seen = viewshed(flat, { row: 1, column: 0 }, 2, 100);
 
     assert.deepEqual(row(seen, 1), [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe('squareMeans', () => {
+  test('gives each grid square the mean of its cells', () => {
+    const squares = gridSquares(
+      { origin: { row: 0, column: 0 }, step: { row: 2, column: 2 } },
+      { rows: 4, columns: 4 }
+    );
+
+    // ramp: columns 0 to 3 are 0 to 3 m
+    assert.deepEqual([...squareMeans(ramp, squares, 1)], [0.5, 2.5, 0.5, 2.5]);
+  });
+});
+
+describe('sunInSky', () => {
+  const overhead = { latitude: 0, longitude: 0 };
+
+  test('is overhead under the subsolar point, at noon', () => {
+    const sky = sunInSky(overhead, overhead);
+
+    close(sky.elevation, 90);
+    close(sky.localTime, 12);
+  });
+
+  test('is setting in the west a quarter turn east of it', () => {
+    const sky = sunInSky({ latitude: 0, longitude: 90 }, overhead);
+
+    close(sky.elevation, 0);
+    close(sky.azimuth, 270);
+    close(sky.localTime, 18);
+  });
+
+  test('is in the south at noon north of it', () => {
+    const sky = sunInSky({ latitude: 40, longitude: 0 }, overhead);
+
+    close(sky.elevation, 50);
+    close(sky.azimuth, 180);
+  });
+});
+
+describe('sunlit', () => {
+  // 3 rows of 10 m cells, flat but for a 10 m wall down column 5
+  const wall = grid(
+    3,
+    11,
+    Array.from({ length: 33 }, (_, i) => (i % 11 === 5 ? 10 : 0))
+  );
+  const row = (lit: { values: ArrayLike<number> }) =>
+    Array.from(lit.values).slice(11, 22);
+
+  test('casts a wall’s shadow away from a low Sun', () => {
+    // From the west, 30° up: the 10 m wall's shadow is 17 m long
+    const lit = sunlit(wall, { elevation: 30, azimuth: 270 }, Infinity);
+
+    assert.deepEqual(row(lit), [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1]);
+  });
+
+  test('puts everything in shadow with the Sun set', () => {
+    const lit = sunlit(wall, { elevation: -5, azimuth: 270 }, Infinity);
+
+    assert.deepEqual(row(lit), Array(11).fill(0));
   });
 });

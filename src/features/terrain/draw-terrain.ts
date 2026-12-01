@@ -234,6 +234,8 @@ export type Draw3dOptionsType = {
   /** The grid squares' ground seen from the viewpoint, or none. */
   seen: SharesType | null;
   viewpoint: GridPositionInterface | null;
+  /** Each mesh square's mean sunlight, 0 to 1, or none: unlit. */
+  light: SharesType | null;
   /** The profile's ends, on the full grid: none, one or two. */
   profile: GridPositionInterface[];
   /** Marked areas' outlines, on the full grid. */
@@ -271,6 +273,7 @@ export const drawTerrain3d = (
     steep,
     seen,
     viewpoint,
+    light,
     profile,
     outlines: areaOutlines,
     routes,
@@ -417,6 +420,18 @@ export const drawTerrain3d = (
             from + 1
           ]
         : [from, from + 1];
+    // Sunlit, the square's ground goes from dark to the contour teal
+    const centre = { row: row + 0.5, column: column + 0.5 };
+    const sunlight = light
+      ? light.shares[squareIndex(light.squares, centre)]!
+      : 0;
+    const base = light
+      ? mix(
+          colors.contour,
+          6 + Math.round(sunlight * 25) * 2,
+          colors.background
+        )
+      : colors.background;
     const rowCuts = cuts(row, lines.origin.row, lines.step.row);
     const columnCuts = cuts(column, lines.origin.column, lines.step.column);
     const cut = rowCuts.slice(1).flatMap((bottom, i) =>
@@ -429,8 +444,8 @@ export const drawTerrain3d = (
         const steepShare = shareOf(steep);
         const seenShare = shareOf(seen);
         const ground = steepShare
-          ? mix(colors.steep, Math.round(steepShare * 70), colors.background)
-          : colors.background;
+          ? mix(colors.steep, Math.round(steepShare * 70), base)
+          : base;
 
         return {
           top,
@@ -688,25 +703,30 @@ export type Draw2dOptionsType = {
 };
 
 /**
- * Shaded relief of a grid, lit from the north-west, as an image a cell to a
- * pixel: dark to the teal of `color`.
+ * Shaded relief of a grid, as an image a cell to a pixel: dark to the teal
+ * of `color`. Lit from the north-west, or by `sunlight`, the Sun's light on
+ * each cell, as the terrain view works it out.
  *
  * @param {GridInterface} grid - Heights in m.
  * @param {[number, number, number]} color - The lit colour, as RGB.
+ * @param {GridInterface} [sunlight] - Light on each cell, 0 to 1.
  * @returns {OffscreenCanvas} The image.
  */
 export const shadeRelief = (
   grid: GridInterface,
-  color: [number, number, number]
+  color: [number, number, number],
+  sunlight?: GridInterface
 ): OffscreenCanvas => {
   const canvas = new OffscreenCanvas(grid.columns, grid.rows);
   const context = canvas.getContext('2d')!;
   const image = context.createImageData(grid.columns, grid.rows);
-  const shade = hillshadeGrid(
-    grid,
-    ((315 * Math.PI) / 180) as Radians,
-    ((45 * Math.PI) / 180) as Radians
-  );
+  const shade =
+    sunlight ??
+    hillshadeGrid(
+      grid,
+      ((315 * Math.PI) / 180) as Radians,
+      ((45 * Math.PI) / 180) as Radians
+    );
 
   shade.values.forEach((v, i) => {
     // The edge has no hillshade: show it as level ground lit at 45°

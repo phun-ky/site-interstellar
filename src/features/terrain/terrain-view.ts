@@ -1,10 +1,13 @@
+import { MILLISECONDS_PER_DAY } from '@interstellar-tools/constants';
 import {
   contourLevels,
   gridValueAt,
+  hillshadeGrid,
   slopeGrid,
   type GridInterface,
   type GridPositionInterface
 } from '@interstellar-tools/maps';
+import type { Radians } from '@interstellar-tools/types';
 
 import {
   drawTerrain2d,
@@ -24,6 +27,7 @@ import {
   TERRAIN_SITES,
   type TerrainSiteType
 } from './sites';
+import { sunAt, type SunType } from './sun';
 import {
   downsample,
   ellipseCells,
@@ -35,9 +39,11 @@ import {
   pathProfile,
   profileFigures,
   sectionArea,
+  squareMeans,
   squareShares,
   steepness,
   subGrid,
+  sunlit,
   terrainStats,
   toMesh,
   zoomAbout,
@@ -125,7 +131,8 @@ type LoadedType = {
   factor: number;
   stats: TerrainStatsType;
   markers: MarkerType[];
-  relief: OffscreenCanvas | null;
+  /** The body's solar day, in Earth days, or 0 where the Sun can't be placed. */
+  solarDay: number;
   /** Slopes, in radians, a cell to a cell. */
   slopes: GridInterface;
   /** The site's rover route, if it has one, on the grid. */
@@ -172,6 +179,11 @@ const state = {
   showRoute: true,
   /** Whether the profile is along the route, not between two clicks. */
   profileIsRoute: false,
+  showSun: false,
+  /** The UTC day the time-of-day slider starts on, in ms; 0 until first lit. */
+  sunDay: 0,
+  /** How far through the body's solar day from `sunDay`, 0 to 1. */
+  sunPart: 0,
   /** Whether to light the ground seen from the viewpoint. */
   showSeen: false,
   /** Where the ground is seen from, on the full grid; null is the first marked place. */
@@ -292,6 +304,24 @@ const createTerrainView = (): HTMLElement => {
     '',
     'terrainExaggeration'
   );
+  const sunDate = make<HTMLInputElement>('input', '', '', 'terrainSunDate');
+  const sunTime = make<HTMLInputElement>('input', '', '', 'terrainSunTime');
+  const sunTimeOut = make<HTMLOutputElement>(
+    'output',
+    '',
+    '',
+    'terrainSunTimeOut'
+  );
+
+  sunDate.type = 'date';
+  // The rotation models start in 1972
+  sunDate.min = '1972-01-01';
+  sunDate.max = '2100-12-31';
+  sunTime.type = 'range';
+  sunTime.min = '0';
+  sunTime.max = '1000';
+  sunTimeOut.htmlFor.add('terrainSunTime');
+
   const exaggerationOut = make<HTMLOutputElement>(
     'output',
     '',
@@ -316,7 +346,8 @@ const createTerrainView = (): HTMLElement => {
       ['terrainContours', 'Contour lines'],
       ['terrainSteep', 'Steep ground'],
       ['terrainSeen', 'Visible ground'],
-      ['terrainRoute', 'Rover route']
+      ['terrainRoute', 'Rover route'],
+      ['terrainSun', 'Sunlight']
     ]
       .map(
         ([id, label]) =>
@@ -389,6 +420,8 @@ const createTerrainView = (): HTMLElement => {
     control('Section size', sectionSize),
     control('Slope limit', slopeLimit),
     control('Viewpoint height', eyeHeight),
+    control('Sun date (UTC)', sunDate),
+    control('Time of day', sunTime, sunTimeOut),
     control('Contour interval', interval),
     control('Vertical exaggeration', exaggeration, exaggerationOut),
     pad
@@ -419,6 +452,8 @@ const createTerrainView = (): HTMLElement => {
     button('Profile the route', 'terrainRouteProfile'),
     make('h2', 'Viewpoint', 'mc-terrain-heading'),
     make('dl', '', 'mc-terrain-facts', 'terrainViewpoint'),
+    make('h2', 'Sun', 'mc-terrain-heading'),
+    make('dl', '', 'mc-terrain-facts', 'terrainSunFacts'),
     make('h2', 'Key items', 'mc-terrain-heading'),
     make('ul', '', 'mc-terrain-marks', 'terrainMarks'),
     credit
@@ -568,6 +603,20 @@ const render = (): void => {
     : null;
   const outlines = loaded.ellipses.map(({ outline }) => outline);
   const routes = state.showRoute && loaded.route ? [loaded.route.path] : [];
+  const sunlight = state.showSun ? sunlightOf(loaded) : null;
+  const light =
+    sunlight &&
+    remember(loaded, 'lightSquares', sunKey(), () => {
+      const squares = gridSquares(
+        { origin: { row: 0, column: 0 }, step: { row: 1, column: 1 } },
+        loaded.mesh
+      );
+
+      return {
+        squares,
+        shares: squareMeans(sunlight, squares, loaded.factor)
+      };
+    });
 
   if (state.view === '3d') {
     state.pick = drawTerrain3d(context, size, {
@@ -585,6 +634,7 @@ const render = (): void => {
       steep,
       seen,
       viewpoint: state.showSeen ? viewpointOf(loaded) : null,
+      light,
       profile: state.profile,
       outlines,
       routes,
@@ -592,10 +642,17 @@ const render = (): void => {
       colors
     });
   } else {
-    loaded.relief ??= shadeRelief(loaded.grid, toRgb(colors.contour));
+    const relief = remember(
+      loaded,
+      'relief',
+      sunlight ? sunKey() : 'north-west',
+      () =>
+        shadeRelief(loaded.grid, toRgb(colors.contour), sunlight ?? undefined)
+    );
+
     state.pick = drawTerrain2d(context, size, {
       grid: loaded.grid,
-      relief: loaded.relief,
+      relief,
       steep,
       seen,
       viewpoint: state.showSeen ? viewpointOf(loaded) : null,
@@ -647,6 +704,131 @@ const seenGround = (loaded: LoadedType) =>
       loaded.site.projection.R
     )
   );
+/** The moment the Sun is shown at. */
+const sunMoment = (loaded: LoadedType) =>
+  new Date(
+    state.sunDay + state.sunPart * loaded.solarDay * MILLISECONDS_PER_DAY
+  );
+/** The key the Sun's light is kept by: the moment, to the minute. */
+const sunKey = () =>
+  state.loaded ? sunMoment(state.loaded).toISOString().slice(0, 16) : '';
+/** The Sun over the plot's centre at the moment shown, or null where it can't be placed. */
+const sunOf = (loaded: LoadedType): SunType | null =>
+  remember(loaded, 'sun', sunKey(), () =>
+    sunAt(
+      loaded.site.body,
+      siteCoordinates(loaded.site, {
+        row: (loaded.grid.rows - 1) / 2,
+        column: (loaded.grid.columns - 1) / 2
+      }),
+      sunMoment(loaded)
+    )
+  );
+/** Which cells the Sun reaches at the moment shown: see `sunlit`. */
+const litOf = (loaded: LoadedType, sun: SunType) =>
+  remember(loaded, 'lit', sunKey(), () =>
+    sunlit(loaded.grid, sun, loaded.site.projection.R)
+  );
+/**
+ * The Sun's light on each cell, 0 to 1: how square on to it the ground
+ * is, and none in shadow or with the Sun set. The plot's edge, which has
+ * no slope, is lit as level ground.
+ */
+const sunlightOf = (loaded: LoadedType): GridInterface | null =>
+  remember(loaded, 'sunlight', sunKey(), () => {
+    const sun = sunOf(loaded);
+
+    if (!sun) return null;
+
+    const rad = Math.PI / 180;
+    const lit = litOf(loaded, sun);
+    const shade = hillshadeGrid(
+      loaded.grid,
+      (sun.azimuth * rad) as Radians,
+      (Math.max(0, sun.elevation) * rad) as Radians
+    );
+    const level = Math.max(0, Math.sin(sun.elevation * rad));
+
+    return {
+      ...lit,
+      values: lit.values.map(
+        (on, i) =>
+          on * (Number.isNaN(shade.values[i]!) ? level : shade.values[i]!)
+      )
+    };
+  });
+/** Starts the Sun on today, in the plot's mid-afternoon, where it hasn't been set. */
+const startSun = (loaded: LoadedType): void => {
+  if (state.sunDay) return;
+
+  const now = new Date();
+
+  state.sunDay = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate()
+  );
+  state.sunPart = 0;
+
+  const start = sunOf(loaded);
+
+  state.sunPart = start ? ((((15 - start.localTime) % 24) + 24) % 24) / 24 : 0;
+};
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** A local time in hours as hh:mm. */
+const clock = (hours: number) => {
+  const minutes = Math.round(hours * 60) % (24 * 60);
+
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+};
+/** Fills the Sun's figures: when, where it is in the sky, and how much is in shadow. */
+const describeSun = (loaded: LoadedType): void => {
+  const out = byId('terrainSunFacts');
+  const sun = state.showSun ? sunOf(loaded) : null;
+
+  byId<HTMLOutputElement>('terrainSunTimeOut').value =
+    state.sunDay && sun ? `${clock(sun.localTime)} local` : '';
+
+  if (!state.showSun) {
+    out.replaceChildren(fact('Sun', 'Turn on Sunlight to light the terrain'));
+
+    return;
+  }
+
+  if (!sun) {
+    out.replaceChildren(fact('Sun', 'Can’t place the Sun then'));
+
+    return;
+  }
+
+  const { values } = sunlightOf(loaded)!;
+  const lit = litOf(loaded, sun);
+  const all = values.filter((v) => !Number.isNaN(v)).length;
+  const dark = lit.values.filter((v) => v === 0).length;
+
+  out.replaceChildren(
+    fact(
+      'Moment',
+      `${sunMoment(loaded).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+    ),
+    fact('Local solar time', clock(sun.localTime)),
+    ...(sun.elevation > 0
+      ? [
+          fact('Sun height', degrees(sun.elevation)),
+          fact(
+            'Sun from',
+            `${degrees(sun.azimuth)} ${COMPASS[Math.round(sun.azimuth / 45) % 8]}`
+          ),
+          fact('Ground in shadow', `${number.format((dark / all) * 100)}%`)
+        ]
+      : [
+          fact(
+            'Sun height',
+            `Set, ${degrees(-sun.elevation)} below the horizon`
+          )
+        ])
+  );
+};
 const schedule = (): void => {
   if (!state.frame) state.frame = requestAnimationFrame(render);
 };
@@ -882,6 +1064,7 @@ const update = (): void => {
   byId<HTMLInputElement>('terrainSteep').checked = state.showSteep;
   byId<HTMLInputElement>('terrainSeen').checked = state.showSeen;
   byId<HTMLInputElement>('terrainRoute').checked = state.showRoute;
+  byId<HTMLInputElement>('terrainSun').checked = state.showSun;
   byId<HTMLInputElement>('terrainRoute').disabled = !loaded?.route;
   byId<HTMLButtonElement>('terrainRouteProfile').disabled = !loaded?.route;
   byId<HTMLSelectElement>('terrainEyeHeight').value = String(state.eyeHeight);
@@ -929,6 +1112,17 @@ const update = (): void => {
     describeProfile(loaded);
     describeMarks(loaded);
     describeViewpoint(loaded);
+    describeSun(loaded);
+    byId<HTMLInputElement>('terrainSun').disabled = !loaded.solarDay;
+
+    if (state.sunDay) {
+      byId<HTMLInputElement>('terrainSunDate').value = new Date(state.sunDay)
+        .toISOString()
+        .slice(0, 10);
+      byId<HTMLInputElement>('terrainSunTime').value = String(
+        Math.round(state.sunPart * 1000)
+      );
+    }
 
     byId('terrainCanvas').setAttribute(
       'aria-label',
@@ -1123,7 +1317,8 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       factor,
       stats,
       markers,
-      relief: null,
+      solarDay:
+        sunAt(site.body, { latitude: 0, longitude: 0 }, new Date())?.day ?? 0,
       slopes: slopeGrid(grid),
       route: ROUTES[site.id]
         ? {
@@ -1277,7 +1472,9 @@ const writeAddress = (): void => {
       params.set('eye', String(state.eyeHeight));
     }
 
-    const query = `?${params.toString().replaceAll('%2C', ',')}`;
+    if (state.showSun) params.set('sun', `${sunKey()}Z`);
+
+    const query = `?${params.toString().replaceAll('%2C', ',').replaceAll('%3A', ':')}`;
 
     if (query !== location.search) history.replaceState(null, '', query);
   }, 250);
@@ -1373,6 +1570,28 @@ const readAddress = (loaded: LoadedType, params: URLSearchParams): void => {
   if (viewpoint) state.viewpoint = place(viewpoint);
 
   if (EYE_HEIGHTS.includes(eye)) state.eyeHeight = eye;
+
+  // A moment the rotation models cover, to the minute
+  const sun = Date.parse(params.get('sun') ?? '');
+
+  if (
+    sun >= Date.UTC(1972, 0, 1) &&
+    sun < Date.UTC(2101, 0, 1) &&
+    loaded.solarDay
+  ) {
+    const day = new Date(sun);
+
+    state.sunDay = Date.UTC(
+      day.getUTCFullYear(),
+      day.getUTCMonth(),
+      day.getUTCDate()
+    );
+    state.sunPart = Math.min(
+      1,
+      (sun - state.sunDay) / (loaded.solarDay * MILLISECONDS_PER_DAY)
+    );
+    state.showSun = true;
+  }
 };
 const turn = (yaw: number, pitch: number) => {
   state.camera = {
@@ -1449,6 +1668,23 @@ const wire = (root: HTMLElement): void => {
       state.eyeHeight = Number(target.value);
     }
 
+    if (target.id === 'terrainSun') {
+      state.showSun = (target as HTMLInputElement).checked;
+
+      if (state.showSun && state.loaded) startSun(state.loaded);
+    }
+
+    // A day picked lights the terrain on it, from the same time of day
+    if (target.id === 'terrainSunDate' && state.loaded?.solarDay) {
+      const day = Date.parse(`${target.value}T00:00:00Z`);
+
+      if (day >= Date.UTC(1972, 0, 1) && day < Date.UTC(2101, 0, 1)) {
+        startSun(state.loaded);
+        state.sunDay = day;
+        state.showSun = true;
+      }
+    }
+
     if (target.id === 'terrainSlopeLimit') {
       state.slopeLimit = Number(target.value);
     }
@@ -1473,6 +1709,14 @@ const wire = (root: HTMLElement): void => {
       select(state.loaded, middle(state.selected));
     }
 
+    update();
+  });
+  byIdIn(root, 'terrainSunTime').addEventListener('input', (event) => {
+    if (!state.loaded?.solarDay) return;
+
+    startSun(state.loaded);
+    state.sunPart = Number((event.target as HTMLInputElement).value) / 1000;
+    state.showSun = true;
     update();
   });
   byIdIn(root, 'terrainExaggeration').addEventListener('input', (event) => {
