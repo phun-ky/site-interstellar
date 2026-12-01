@@ -28,6 +28,9 @@ export type TerrainColorsType = {
   contour: string;
   indexContour: string;
   marker: string;
+  /** Ground steeper than the slope limit. */
+  steep: string;
+  profile: string;
   text: string;
   font: string;
 };
@@ -81,6 +84,48 @@ const drawMarker = (
   context.fillText(name, x, y - lead - 13);
   context.restore();
 };
+/**
+ * A profile's line on the ground, and dots at its ends: a dot alone while
+ * it has one end. Drawn over everything, so nearer ground doesn't hide it.
+ */
+const drawProfile = (
+  context: CanvasRenderingContext2D,
+  toCanvas: (position: GridPositionInterface) => { x: number; y: number },
+  ends: GridPositionInterface[],
+  colors: TerrainColorsType
+): void => {
+  const [a, b] = ends;
+
+  if (!a) return;
+
+  context.save();
+  context.strokeStyle = colors.profile;
+  context.fillStyle = colors.profile;
+  context.lineWidth = 2;
+  context.beginPath();
+
+  // Sampled, so it follows the ground in 3D
+  for (let i = 0; b && i <= 64; i++) {
+    const { x, y } = toCanvas({
+      row: a.row + ((b.row - a.row) * i) / 64,
+      column: a.column + ((b.column - a.column) * i) / 64
+    });
+
+    context.lineTo(x, y);
+  }
+
+  context.stroke();
+
+  for (const end of ends) {
+    const { x, y } = toCanvas(end);
+
+    context.beginPath();
+    context.arc(x, y, 4, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.restore();
+};
 
 /**
  * A section to highlight: a marked place's, the selected one, or the one
@@ -121,6 +166,10 @@ export type Draw3dOptionsType = {
   interval: number;
   markers: MarkerType[];
   sections: SectionDrawType[];
+  /** Each mesh square's share of steep ground, by its north-west corner, or none. */
+  steep: Float64Array | null;
+  /** The profile's ends, on the full grid: none, one or two. */
+  profile: GridPositionInterface[];
   zoom: ZoomType;
   colors: TerrainColorsType;
 };
@@ -149,6 +198,8 @@ export const drawTerrain3d = (
     interval,
     markers,
     sections,
+    steep,
+    profile,
     zoom,
     colors
   }: Draw3dOptionsType
@@ -163,9 +214,8 @@ export const drawTerrain3d = (
       row1: to.row,
       column0: from.column,
       column1: to.column,
-      // Mixed, not see-through: overlapping see-through pieces show seams
-      fill: `color-mix(in srgb, ${colors[color]} ${tint}%, ${colors.background})`,
-      line: colors[color]
+      color: colors[color],
+      tint
     };
   });
   const fitted = makeProjector(grid, range, camera, size);
@@ -277,6 +327,13 @@ export const drawTerrain3d = (
       context.stroke();
     };
     const outlines: { line: string; drawn: MeshLineType[] }[] = [];
+    // Mixed, not see-through: overlapping see-through pieces show seams
+    const share = steep?.[index] ?? 0;
+    const ground = share
+      ? `color-mix(in srgb, ${colors.steep} ${Math.round(share * 70)}%, ${colors.background})`
+      : colors.background;
+    const fill = ({ color, tint }: { color: string; tint: number }) =>
+      `color-mix(in srgb, ${color} ${tint}%, ${ground})`;
     // A square wholly in a section is filled with it, edge to edge, as a
     // square's smoothed edges would otherwise show a seam over its neighbour
     const whole = areas.findLast(
@@ -287,11 +344,11 @@ export const drawTerrain3d = (
         column + 1 <= a.column1
     );
 
-    context.fillStyle = whole ? whole.fill : colors.background;
+    context.fillStyle = whole ? fill(whole) : ground;
     context.fill();
 
-    if (whole) {
-      context.strokeStyle = whole.fill;
+    if (whole || share) {
+      context.strokeStyle = context.fillStyle;
       context.lineWidth = 1;
       context.stroke();
     }
@@ -320,8 +377,8 @@ export const drawTerrain3d = (
       context.closePath();
       // Outlined in the same colour, so the pieces' smoothed edges don't show
       // the dark ground between them
-      context.fillStyle = area.fill;
-      context.strokeStyle = area.fill;
+      context.fillStyle = fill(area);
+      context.strokeStyle = context.fillStyle;
       context.lineWidth = 1;
       context.fill();
       context.stroke();
@@ -339,7 +396,7 @@ export const drawTerrain3d = (
         }
       }
 
-      if (drawn.length) outlines.push({ line: area.line, drawn });
+      if (drawn.length) outlines.push({ line: area.color, drawn });
     }
 
     if (showGrid) {
@@ -395,6 +452,13 @@ export const drawTerrain3d = (
     }
   }
 
+  drawProfile(
+    context,
+    (position) => project(position, heightAt(grid, position)),
+    profile,
+    colors
+  );
+
   return (point) => {
     // The nearest square under the point: the last painted
     for (let i = squares.length - 1; i >= 0; i--) {
@@ -449,6 +513,9 @@ export type Draw2dOptionsType = {
   grid: GridInterface;
   /** The shaded relief, drawn once per site: see {@link shadeRelief}. */
   relief: HTMLCanvasElement | OffscreenCanvas;
+  /** Steep ground, over the relief: see {@link shadeSteep}. */
+  steep: OffscreenCanvas | null;
+  profile: GridPositionInterface[];
   /** The 3D view's mesh, which the grid lines follow, as there. */
   mesh: GridInterface;
   factor: number;
@@ -507,6 +574,33 @@ export const shadeRelief = (
 };
 
 /**
+ * Ground steeper than a limit, as an image a cell to a pixel: `color`, half
+ * see-through, where it's steeper, and clear elsewhere.
+ *
+ * @param {GridInterface} slopes - Slopes in radians, as `slopeGrid` gives.
+ * @param {number} limit - The limit, in degrees.
+ * @param {[number, number, number]} color - The colour, as RGB.
+ * @returns {OffscreenCanvas} The image.
+ */
+export const shadeSteep = (
+  slopes: GridInterface,
+  limit: number,
+  color: [number, number, number]
+): OffscreenCanvas => {
+  const canvas = new OffscreenCanvas(slopes.columns, slopes.rows);
+  const context = canvas.getContext('2d')!;
+  const image = context.createImageData(slopes.columns, slopes.rows);
+  const over = (limit * Math.PI) / 180;
+
+  slopes.values.forEach((s, i) => {
+    if (s > over) image.data.set([...color, 140], i * 4);
+  });
+  context.putImageData(image, 0, 0);
+
+  return canvas;
+};
+
+/**
  * Where a 2D map of a grid sits on a canvas: the scale, in pixels a metre,
  * and the top-left corner of the grid's outer edge.
  *
@@ -555,6 +649,8 @@ export const drawTerrain2d = (
   {
     grid,
     relief,
+    steep,
+    profile,
     mesh,
     factor,
     showGrid,
@@ -590,6 +686,20 @@ export const drawTerrain2d = (
     grid.columns * grid.cellSize.x * scale * zoom.zoom,
     grid.rows * grid.cellSize.y * scale * zoom.zoom
   );
+
+  if (steep) {
+    // Sharp, so a steep cell reads as one
+    context.imageSmoothingEnabled = false;
+    context.drawImage(
+      steep,
+      corner.x,
+      corner.y,
+      grid.columns * grid.cellSize.x * scale * zoom.zoom,
+      grid.rows * grid.cellSize.y * scale * zoom.zoom
+    );
+    context.imageSmoothingEnabled = true;
+  }
+
   context.lineJoin = 'round';
 
   for (const { level, segments } of contours(grid, levels)) {
@@ -669,6 +779,8 @@ export const drawTerrain2d = (
 
     drawMarker(context, x, y, name, colors);
   }
+
+  drawProfile(context, toCanvas, profile, colors);
 
   // Scale bar, bottom left, for the length on show
   const shown = scale * zoom.zoom;

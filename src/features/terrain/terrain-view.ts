@@ -1,6 +1,7 @@
 import {
   contourLevels,
   gridValueAt,
+  slopeGrid,
   type GridInterface,
   type GridPositionInterface
 } from '@interstellar-tools/maps';
@@ -9,6 +10,7 @@ import {
   drawTerrain2d,
   drawTerrain3d,
   shadeRelief,
+  shadeSteep,
   type MarkerType,
   type PickType,
   type SectionDrawType,
@@ -27,7 +29,11 @@ import {
   fromMesh,
   niceInterval,
   NO_ZOOM,
+  profile,
+  profileFigures,
   sectionArea,
+  steepness,
+  steepShares,
   subGrid,
   terrainStats,
   toMesh,
@@ -52,6 +58,9 @@ const GRID_SIZES = [
 ];
 /** Sections' sizes offered to hover and select, in grid squares a side. */
 const SECTION_SIZES = [1, 2, 4, 6, 8];
+/** Slope limits offered, in degrees: steeper ground is shaded and counted. */
+const SLOPE_LIMITS = [5, 10, 15, 20, 25, 30, 35];
+const DEFAULT_SLOPE_LIMIT = 15;
 /** A marked place's section, in grid squares a side. */
 const MARKED_SIZE = 4;
 const ZOOM_STEP = 1.5;
@@ -87,6 +96,14 @@ type LoadedType = {
   stats: TerrainStatsType;
   markers: MarkerType[];
   relief: OffscreenCanvas | null;
+  /** Slopes, in radians, a cell to a cell. */
+  slopes: GridInterface;
+  /** The steep ground at a slope limit, for each view, worked out as needed. */
+  steep: {
+    limit: number;
+    shares: Float64Array | null;
+    image: OffscreenCanvas | null;
+  } | null;
 };
 
 const state = {
@@ -108,6 +125,13 @@ const state = {
   selectedGridSize: 0,
   /** The place under the pointer, on the full grid. */
   hover: null as GridPositionInterface | null,
+  showSteep: false,
+  /** Ground steeper than this, in degrees, is steep. */
+  slopeLimit: DEFAULT_SLOPE_LIMIT,
+  /** What a click on the terrain does. */
+  clicks: 'select' as 'select' | 'profile',
+  /** The profile's ends, on the full grid: none, one or two. */
+  profile: [] as GridPositionInterface[],
   /** Whether dragging the 3D view moves it, rather than turning it. */
   dragMoves: false,
   /** Where a point on the canvas is on the terrain, as last drawn. */
@@ -202,6 +226,12 @@ const createTerrainView = (): HTMLElement => {
     '',
     'terrainSectionSize'
   );
+  const slopeLimit = make<HTMLSelectElement>(
+    'select',
+    '',
+    '',
+    'terrainSlopeLimit'
+  );
   const exaggeration = make<HTMLInputElement>(
     'input',
     '',
@@ -229,11 +259,12 @@ const createTerrainView = (): HTMLElement => {
     'beforeend',
     [
       ['terrainGrid', 'Grid lines'],
-      ['terrainContours', 'Contour lines']
+      ['terrainContours', 'Contour lines'],
+      ['terrainSteep', 'Steep ground']
     ]
       .map(
         ([id, label]) =>
-          `<div class="int toggle-controls"><input type="checkbox" checked name="${id}" id="${id}" class="int toggle"><label class="int toggle-label" for="${id}"><span class="int">${label}</span><span class="int toggle-state" aria-hidden="true"></span></label></div>`
+          `<div class="int toggle-controls"><input type="checkbox" name="${id}" id="${id}" class="int toggle"><label class="int toggle-label" for="${id}"><span class="int">${label}</span><span class="int toggle-state" aria-hidden="true"></span></label></div>`
       )
       .join('')
   );
@@ -242,6 +273,11 @@ const createTerrainView = (): HTMLElement => {
   exaggeration.max = '20';
   exaggeration.step = '1';
   exaggerationOut.htmlFor.add('terrainExaggeration');
+  slopeLimit.append(
+    ...SLOPE_LIMITS.map(
+      (n) => new Option(`${n}°`, String(n), false, n === DEFAULT_SLOPE_LIMIT)
+    )
+  );
   sectionSize.append(
     ...SECTION_SIZES.map(
       (n) => new Option(`${n} × ${n} squares`, String(n), false, n === 4)
@@ -276,9 +312,14 @@ const createTerrainView = (): HTMLElement => {
       ['turn', 'Turns and tilts'],
       ['move', 'Moves']
     ]),
+    choices('Clicking', 'terrainClick', [
+      ['select', 'Selects a section'],
+      ['profile', 'Draws a profile']
+    ]),
     layers,
     control('Grid size', gridSize),
     control('Section size', sectionSize),
+    control('Slope limit', slopeLimit),
     control('Contour interval', interval),
     control('Vertical exaggeration', exaggeration, exaggerationOut),
     pad
@@ -302,6 +343,10 @@ const createTerrainView = (): HTMLElement => {
     make('h2', 'Selected section', 'mc-terrain-heading'),
     make('dl', '', 'mc-terrain-facts', 'terrainSection'),
     button('Reset selection', 'terrainSectionReset'),
+    make('h2', 'Profile', 'mc-terrain-heading'),
+    make('div', '', 'mc-terrain-profile', 'terrainProfileChart'),
+    make('dl', '', 'mc-terrain-facts', 'terrainProfile'),
+    button('Clear profile', 'terrainProfileClear'),
     make('h2', 'Key items', 'mc-terrain-heading'),
     make('ul', '', 'mc-terrain-marks', 'terrainMarks'),
     credit
@@ -330,6 +375,8 @@ const readColors = (root: HTMLElement): TerrainColorsType => {
     contour: read('--int-color-teal'),
     indexContour: read('--int-color-cyan'),
     marker: read('--int-color-amber'),
+    steep: read('--int-color-red'),
+    profile: read('--int-color-green'),
     text: read('--int-color-text'),
     font: `12px ${style.fontFamily}`
   };
@@ -398,7 +445,7 @@ const render = (): void => {
     ...(state.selected
       ? [{ edges: state.selected, style: 'selected' as const }]
       : []),
-    ...(state.hover
+    ...(state.hover && state.clicks === 'select'
       ? [
           {
             edges: sectionEdges(loaded, state.hover, state.sectionSize),
@@ -407,6 +454,13 @@ const render = (): void => {
         ]
       : [])
   ];
+
+  // Worked out again for a new slope limit, and for each view as it's drawn
+  if (state.showSteep && loaded.steep?.limit !== state.slopeLimit) {
+    loaded.steep = { limit: state.slopeLimit, shares: null, image: null };
+  }
+
+  const steep = state.showSteep ? loaded.steep : null;
 
   if (state.view === '3d') {
     state.pick = drawTerrain3d(context, size, {
@@ -421,6 +475,15 @@ const render = (): void => {
       interval,
       markers: loaded.markers,
       sections,
+      steep: steep
+        ? (steep.shares ??= steepShares(
+            loaded.slopes,
+            loaded.mesh,
+            loaded.factor,
+            steep.limit
+          ))
+        : null,
+      profile: state.profile,
       zoom: state.zoom,
       colors
     });
@@ -429,6 +492,14 @@ const render = (): void => {
     state.pick = drawTerrain2d(context, size, {
       grid: loaded.grid,
       relief: loaded.relief,
+      steep: steep
+        ? (steep.image ??= shadeSteep(
+            loaded.slopes,
+            steep.limit,
+            toRgb(colors.steep)
+          ))
+        : null,
+      profile: state.profile,
       mesh: loaded.mesh,
       factor: loaded.factor,
       showGrid: state.showGrid,
@@ -441,14 +512,22 @@ const render = (): void => {
       colors
     });
   }
+
+  writeAddress();
 };
 const schedule = (): void => {
   if (!state.frame) state.frame = requestAnimationFrame(render);
 };
 const hint = () =>
-  state.view === '3d' && !state.dragMoves
-    ? 'Drag to turn and tilt, Shift-drag to move, scroll to zoom, and click to select a section.'
-    : 'Drag to move, scroll to zoom, and click to select a section.';
+  `${
+    state.view === '3d' && !state.dragMoves
+      ? 'Drag to turn and tilt, Shift-drag to move, scroll to zoom'
+      : 'Drag to move, scroll to zoom'
+  }, and ${
+    state.clicks === 'profile'
+      ? 'click two points for a profile, or press Enter for the selected section’s centre'
+      : 'click to select a section'
+  }.`;
 /** A row of figures, as in the info column. */
 const fact = (term: string, value: string) => {
   const row = make('div');
@@ -488,15 +567,76 @@ const select = (loaded: LoadedType, at: GridPositionInterface): void => {
   state.selected = sectionEdges(loaded, at, state.sectionSize);
   state.selectedGridSize = currentGridSize(loaded);
 };
-/** Selects the section the page opens on: the first marked place's, or the middle's. */
+/** Where the page's first section is: the first marked place, or the middle. */
+const firstPlace = (loaded: LoadedType): GridPositionInterface =>
+  loaded.markers[0]?.position ?? {
+    row: (loaded.grid.rows - 1) / 2,
+    column: (loaded.grid.columns - 1) / 2
+  };
+/** Selects the section the page opens on. */
 const selectFirst = (loaded: LoadedType): void =>
-  select(
-    loaded,
-    loaded.markers[0]?.position ?? {
-      row: (loaded.grid.rows - 1) / 2,
-      column: (loaded.grid.columns - 1) / 2
-    }
+  select(loaded, firstPlace(loaded));
+/** Starts a profile at a place, or ends the one started there. */
+const addProfileEnd = (place: GridPositionInterface): void => {
+  state.profile =
+    state.profile.length === 1 ? [state.profile[0]!, place] : [place];
+};
+const degrees = (value: number) => `${number.format(value)}°`;
+/** A profile's heights as a line over its length, with the ground below shaded. */
+const profileChart = (
+  points: { distance: number; height: number }[],
+  highest: number,
+  lowest: number
+) => {
+  const length = points.at(-1)!.distance || 1;
+  const relief = highest - lowest || 1;
+  const line = points
+    .filter(({ height }) => Number.isFinite(height))
+    .map(
+      ({ distance, height }) =>
+        `${((distance / length) * 300).toFixed(1)},${(4 + (1 - (height - lowest) / relief) * 92).toFixed(1)}`
+    )
+    .join(' ');
+
+  return `<svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,100 ${line} 300,100"/><polyline points="${line}" vector-effect="non-scaling-stroke"/></svg>`;
+};
+/** Fills the profile's chart and figures. */
+const describeProfile = (loaded: LoadedType): void => {
+  const out = byId('terrainProfile');
+  const chart = byId('terrainProfileChart');
+  const [from, to] = state.profile;
+
+  byId<HTMLButtonElement>('terrainProfileClear').disabled = !from;
+
+  if (!from || !to) {
+    chart.replaceChildren();
+    out.replaceChildren(
+      fact(
+        'Profile',
+        from
+          ? 'Click where it ends'
+          : state.clicks === 'profile'
+            ? 'Click where it starts'
+            : 'Pick Draws a profile under Clicking, then click two points'
+      )
+    );
+
+    return;
+  }
+
+  const points = profile(loaded.grid, from, to);
+  const { length, rise, highest, lowest, steepest } = profileFigures(points);
+
+  // Numbers only, so it's safe as markup
+  chart.innerHTML = profileChart(points, highest, lowest);
+  out.replaceChildren(
+    fact('Length', distance(length)),
+    fact('Rise', `${rise < 0 ? '−' : '+'}${metres(Math.abs(rise))}`),
+    fact('Highest point', metres(highest)),
+    fact('Lowest point', metres(lowest)),
+    fact('Steepest grade', degrees(steepest))
   );
+};
 /** Fills the selected section's figures. */
 const describeSection = (loaded: LoadedType): void => {
   const out = byId('terrainSection');
@@ -509,6 +649,10 @@ const describeSection = (loaded: LoadedType): void => {
 
   const edges = state.selected;
   const { min, max, meanSlope } = terrainStats(subGrid(loaded.grid, edges));
+  const { steepest, share } = steepness(
+    subGrid(loaded.slopes, edges),
+    state.slopeLimit
+  );
   const { cellSize } = loaded.grid;
 
   out.replaceChildren(
@@ -520,7 +664,9 @@ const describeSection = (loaded: LoadedType): void => {
     fact('Highest point', metres(max)),
     fact('Lowest point', metres(min)),
     fact('Relief', metres(max - min)),
-    fact('Mean slope', `${number.format(meanSlope)}°`)
+    fact('Mean slope', degrees(meanSlope)),
+    fact('Steepest slope', degrees(steepest)),
+    fact(`Steeper than ${state.slopeLimit}°`, `${number.format(share * 100)}%`)
   );
 };
 /** Updates the controls and text to the state, and redraws. */
@@ -545,6 +691,11 @@ const update = (): void => {
     `×${state.camera.exaggeration}`;
   byId<HTMLInputElement>('terrainContours').checked = state.showContours;
   byId<HTMLInputElement>('terrainGrid').checked = state.showGrid;
+  byId<HTMLInputElement>('terrainSteep').checked = state.showSteep;
+  byId<HTMLSelectElement>('terrainSlopeLimit').value = String(state.slopeLimit);
+  byId<HTMLSelectElement>('terrainSectionSize').value = String(
+    state.sectionSize
+  );
   byId<HTMLElement>('terrainPointer').textContent = hint();
 
   for (const input of document.querySelectorAll<HTMLInputElement>(
@@ -561,9 +712,17 @@ const update = (): void => {
     input.disabled = !is3d;
   }
 
+  for (const input of document.querySelectorAll<HTMLInputElement>(
+    'input[name="terrainClick"]'
+  )) {
+    input.checked = input.value === state.clicks;
+  }
+
   const auto = byId<HTMLSelectElement>('terrainGridSize').options[0];
 
   if (loaded && auto) auto.text = `Auto (${distance(autoGridSize(loaded))})`;
+
+  byId<HTMLSelectElement>('terrainGridSize').value = String(state.gridSize);
 
   if (loaded) {
     const { stats, site } = loaded;
@@ -574,6 +733,7 @@ const update = (): void => {
     }
 
     describeSection(loaded);
+    describeProfile(loaded);
 
     byId('terrainCanvas').setAttribute(
       'aria-label',
@@ -685,21 +845,192 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       factor,
       stats,
       markers,
-      relief: null
+      relief: null,
+      slopes: slopeGrid(grid),
+      steep: null
     };
     state.camera = { ...DEFAULT_CAMERA, exaggeration: autoExaggeration(stats) };
     state.interval = 0;
     state.gridSize = 0;
     state.zoom = NO_ZOOM;
     state.hover = null;
+    state.profile = [];
     selectFirst(state.loaded);
     describe(state.loaded);
+
+    // The first site, as a shared address left it
+    if (asked?.get('site') === site.id) readAddress(state.loaded, asked);
+
+    asked = null;
     status.textContent = '';
     update();
   } catch (error) {
     if (state.loading === site.id) {
       status.textContent = `Couldn’t load ${site.name}: ${(error as Error).message}`;
     }
+  }
+};
+
+/** The address the page opened on, until its site has loaded. */
+let asked: URLSearchParams | null = null;
+let addressTimer = 0;
+
+/**
+ * Writes the view to the address, to share or come back to: the site, and
+ * what differs from how it opens. Shortly after the last change, as
+ * browsers limit how often an address can change.
+ */
+const writeAddress = (): void => {
+  clearTimeout(addressTimer);
+  addressTimer = window.setTimeout(() => {
+    const loaded = state.loaded;
+
+    if (!loaded) return;
+
+    const canvas = byId<HTMLCanvasElement>('terrainCanvas');
+    const round = (n: number, places = 1) => Number(n.toFixed(places));
+    const params = new URLSearchParams({ site: loaded.site.id });
+    const { yaw, pitch, exaggeration } = state.camera;
+    const { zoom, x, y } = state.zoom;
+
+    if (state.view === '2d') params.set('view', '2d');
+
+    if (state.gridSize) params.set('grid', String(state.gridSize));
+
+    if (state.sectionSize !== 4) {
+      params.set('section', String(state.sectionSize));
+    }
+
+    if (state.showSteep) params.set('steep', 'on');
+
+    if (state.slopeLimit !== DEFAULT_SLOPE_LIMIT) {
+      params.set('slope', String(state.slopeLimit));
+    }
+
+    if (
+      round(yaw / DEG) !== round(DEFAULT_CAMERA.yaw / DEG) ||
+      round(pitch / DEG) !== round(DEFAULT_CAMERA.pitch / DEG) ||
+      exaggeration !== autoExaggeration(loaded.stats)
+    ) {
+      params.set(
+        'camera',
+        [round(yaw / DEG), round(pitch / DEG), exaggeration].join(',')
+      );
+    }
+
+    // Moved as a share of the canvas, so it fits another screen
+    if (zoom !== 1) {
+      params.set(
+        'zoom',
+        [
+          round(zoom, 2),
+          round(x / canvas.clientWidth, 3),
+          round(y / canvas.clientHeight, 3)
+        ].join(',')
+      );
+    }
+
+    if (
+      state.selected &&
+      JSON.stringify(state.selected) !==
+        JSON.stringify(
+          sectionEdges(loaded, firstPlace(loaded), state.sectionSize)
+        )
+    ) {
+      const { row, column } = middle(state.selected);
+
+      params.set('select', `${round(row)},${round(column)}`);
+    }
+
+    if (state.profile.length) {
+      params.set(
+        'profile',
+        state.profile
+          .flatMap(({ row, column }) => [round(row), round(column)])
+          .join(',')
+      );
+    }
+
+    const query = `?${params.toString().replaceAll('%2C', ',')}`;
+
+    if (query !== location.search) history.replaceState(null, '', query);
+  }, 250);
+};
+/**
+ * Puts the view back as an address left it: see `writeAddress`. Anyone can
+ * write an address, so every value is checked, and a bad one left out.
+ */
+const readAddress = (loaded: LoadedType, params: URLSearchParams): void => {
+  const numbers = (key: string, ...counts: number[]) => {
+    const values = (params.get(key) ?? '').split(',').map(Number);
+
+    return counts.includes(values.length) && values.every(Number.isFinite)
+      ? values
+      : null;
+  };
+  const within = (value: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, value));
+  const place = ([row, column]: number[]) => ({
+    row: within(row!, 0, loaded.grid.rows - 1),
+    column: within(column!, 0, loaded.grid.columns - 1)
+  });
+  const canvas = byId<HTMLCanvasElement>('terrainCanvas');
+  const size = { width: canvas.clientWidth, height: canvas.clientHeight };
+  const grid = Number(params.get('grid'));
+  const section = Number(params.get('section'));
+  const limit = Number(params.get('slope'));
+  const camera = numbers('camera', 3);
+  const zoom = numbers('zoom', 3);
+  const selectAt = numbers('select', 2);
+  const ends = numbers('profile', 2, 4);
+
+  if (params.get('view') === '2d') state.view = '2d';
+
+  // Only a size the menu offers for this site
+  if (
+    [...byId<HTMLSelectElement>('terrainGridSize').options].some(
+      ({ value }) => Number(value) === grid
+    )
+  ) {
+    state.gridSize = grid;
+  }
+
+  if (SECTION_SIZES.includes(section)) state.sectionSize = section;
+
+  if (SLOPE_LIMITS.includes(limit)) state.slopeLimit = limit;
+
+  state.showSteep = params.get('steep') === 'on';
+
+  if (camera) {
+    state.camera = {
+      yaw: camera[0]! * DEG,
+      pitch: within(camera[1]! * DEG, MIN_PITCH, MAX_PITCH),
+      exaggeration: within(Math.round(camera[2]!), 1, 20)
+    };
+  }
+
+  if (zoom) {
+    const zoomed = zoomAbout(
+      NO_ZOOM,
+      size,
+      { x: size.width / 2, y: size.height / 2 },
+      zoom[0]!
+    );
+
+    state.zoom =
+      zoomed.zoom === 1
+        ? NO_ZOOM
+        : { ...zoomed, x: zoom[1]! * size.width, y: zoom[2]! * size.height };
+  }
+
+  // After the zoom and grid size, which set the grid it's fitted to
+  if (selectAt) select(loaded, place(selectAt));
+
+  if (ends) {
+    state.profile = [
+      place(ends),
+      ...(ends[2] === undefined ? [] : [place(ends.slice(2))])
+    ];
   }
 };
 const turn = (yaw: number, pitch: number) => {
@@ -750,11 +1081,7 @@ const wire = (root: HTMLElement): void => {
     if (target.name === 'terrainSite') {
       const site = TERRAIN_SITES.find(({ id }) => id === target.value);
 
-      if (site) {
-        // The address names the site, to share or come back to
-        history.replaceState(null, '', `?site=${site.id}`);
-        void loadSite(site);
-      }
+      if (site) void loadSite(site);
     }
 
     if (target.id === 'terrainGrid') {
@@ -763,6 +1090,18 @@ const wire = (root: HTMLElement): void => {
 
     if (target.id === 'terrainContours') {
       state.showContours = (target as HTMLInputElement).checked;
+    }
+
+    if (target.id === 'terrainSteep') {
+      state.showSteep = (target as HTMLInputElement).checked;
+    }
+
+    if (target.id === 'terrainSlopeLimit') {
+      state.slopeLimit = Number(target.value);
+    }
+
+    if (target.name === 'terrainClick') {
+      state.clicks = target.value as 'select' | 'profile';
     }
 
     if (target.id === 'terrainInterval') state.interval = Number(target.value);
@@ -814,6 +1153,10 @@ const wire = (root: HTMLElement): void => {
     if (!state.loaded) return;
 
     selectFirst(state.loaded);
+    update();
+  });
+  byIdIn(root, 'terrainProfileClear').addEventListener('click', () => {
+    state.profile = [];
     update();
   });
   byIdIn(root, 'terrainZoomOut').addEventListener('click', () =>
@@ -938,7 +1281,9 @@ const wire = (root: HTMLElement): void => {
     lift(event);
 
     if (place && state.loaded) {
-      select(state.loaded, place);
+      if (state.clicks === 'profile') addProfileEnd(place);
+      else select(state.loaded, place);
+
       update();
     }
   });
@@ -950,6 +1295,13 @@ const wire = (root: HTMLElement): void => {
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1]
     }[event.key];
+
+    if (event.key === 'Enter' && state.clicks === 'profile' && state.selected) {
+      addProfileEnd(middle(state.selected));
+      update();
+
+      return;
+    }
 
     if (!loaded || !move || !state.selected) return;
 
@@ -997,9 +1349,11 @@ const wire = (root: HTMLElement): void => {
  * ```
  */
 export const mountTerrainPage = (): void => {
-  const asked = new URLSearchParams(location.search).get('site');
+  asked = new URLSearchParams(location.search);
+
   const site =
-    TERRAIN_SITES.find(({ id }) => id === asked) ?? TERRAIN_SITES[0]!;
+    TERRAIN_SITES.find(({ id }) => id === asked!.get('site')) ??
+    TERRAIN_SITES[0]!;
 
   createTerrainView();
 

@@ -11,7 +11,11 @@ import {
   linesBetween,
   makeProjector,
   NO_ZOOM,
+  profile,
+  profileFigures,
   sectionArea,
+  steepness,
+  steepShares,
   subGrid,
   niceInterval,
   terrainStats,
@@ -321,5 +325,66 @@ describe('zoomAbout', () => {
 
     assert.equal(view.zoom, 16);
     assert.deepEqual(zoomAbout(view, size, { x: 0, y: 0 }, 0.01), NO_ZOOM);
+  });
+});
+
+describe('steepness', () => {
+  const slopes = grid(1, 4, [0, Math.PI / 12, Math.PI / 4, NaN]);
+
+  test('gives the steepest slope and the share over the limit, leaving out missing cells', () => {
+    const { steepest, share } = steepness(slopes, 10);
+
+    close(steepest, 45);
+    close(share, 2 / 3);
+  });
+
+  test('is NaN with no slopes', () => {
+    assert.ok(Number.isNaN(steepness(grid(1, 1, [NaN]), 10).share));
+  });
+});
+
+describe('steepShares', () => {
+  test('gives each mesh square the share of its cells over the limit', () => {
+    // Steep on the east half of a 4 × 4 grid, a 2 × 2 mesh of 2 × 2 blocks
+    const slopes = grid(
+      4,
+      4,
+      Array.from({ length: 16 }, (_, i) => (i % 4 >= 2 ? Math.PI / 4 : 0))
+    );
+    const shares = steepShares(slopes, { rows: 2, columns: 2 }, 2, 30);
+
+    // The one square spans cell centres 0.5 to 2.5: rows 1 and 2, columns 1 and 2
+    close(shares[0]!, 0.5);
+    assert.deepEqual([...shares.slice(1)], [0, 0, 0]);
+  });
+});
+
+describe('profile', () => {
+  test('samples heights about a cell apart, between cells', () => {
+    // ramp rises 1 m a 10 m cell to the east
+    const points = profile(
+      ramp,
+      { row: 1, column: 0 },
+      { row: 1, column: 2.5 }
+    );
+
+    assert.equal(points.length, 4);
+    close(points.at(-1)!.distance, 25);
+    close(points.at(-1)!.height - points[0]!.height, 2.5);
+  });
+});
+
+describe('profileFigures', () => {
+  test('gives the length, rise, extremes and steepest grade', () => {
+    const figures = profileFigures([
+      { distance: 0, height: 5 },
+      { distance: 10, height: 15 },
+      { distance: 20, height: 12 }
+    ]);
+
+    assert.deepEqual(
+      { ...figures, steepest: Math.round(figures.steepest) },
+      { length: 20, rise: 7, highest: 15, lowest: 5, steepest: 45 }
+    );
   });
 });

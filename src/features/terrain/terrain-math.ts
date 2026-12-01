@@ -424,3 +424,150 @@ export const autoExaggeration = ({
     Math.max(1, Math.round((Math.max(width, height) * 0.2) / relief))
   );
 };
+
+/**
+ * How steep a grid's ground is: its steepest slope, and the share of its
+ * cells steeper than a limit.
+ *
+ * @param {GridInterface} slopes - Slopes in radians, as `slopeGrid` gives.
+ * @param {number} limit - The limit, in degrees.
+ * @returns {{ steepest: number, share: number }} The steepest slope, in degrees, and the share over the limit, 0 to 1; NaN with no slopes.
+ */
+export const steepness = (
+  slopes: GridInterface,
+  limit: number
+): { steepest: number; share: number } => {
+  let steepest = NaN;
+  let over = 0;
+  let n = 0;
+
+  for (const s of slopes.values) {
+    if (!Number.isFinite(s)) continue;
+
+    const degrees = (s * 180) / Math.PI;
+
+    n++;
+
+    if (degrees > limit) over++;
+
+    if (!(degrees <= steepest)) steepest = degrees;
+  }
+
+  return { steepest, share: n ? over / n : NaN };
+};
+
+/**
+ * The share of each mesh square's ground steeper than a limit, from the
+ * full grid's slopes, by the index of the square's north-west corner.
+ *
+ * @param {GridInterface} slopes - The full grid's slopes, in radians.
+ * @param {{ rows: number, columns: number }} mesh - The mesh's size.
+ * @param {number} factor - Full grid cells to a mesh cell.
+ * @param {number} limit - The limit, in degrees.
+ * @returns {Float64Array} Each square's share, 0 to 1.
+ */
+export const steepShares = (
+  slopes: GridInterface,
+  mesh: { rows: number; columns: number },
+  factor: number,
+  limit: number
+): Float64Array =>
+  Float64Array.from({ length: mesh.rows * mesh.columns }, (_, i) => {
+    const row = Math.floor(i / mesh.columns);
+    const column = i % mesh.columns;
+
+    if (row === mesh.rows - 1 || column === mesh.columns - 1) return 0;
+
+    const from = fromMesh({ row, column }, factor);
+    const to = fromMesh({ row: row + 1, column: column + 1 }, factor);
+
+    return (
+      steepness(
+        subGrid(slopes, {
+          row0: from.row,
+          row1: to.row,
+          column0: from.column,
+          column1: to.column
+        }),
+        limit
+      ).share || 0
+    );
+  });
+
+/** The height at a place between cells, from the four round it. */
+const heightBetween = (
+  grid: GridInterface,
+  { row, column }: GridPositionInterface
+) => {
+  const r = Math.min(grid.rows - 1, Math.max(0, row));
+  const c = Math.min(grid.columns - 1, Math.max(0, column));
+  const r0 = Math.min(grid.rows - 2, Math.floor(r));
+  const c0 = Math.min(grid.columns - 2, Math.floor(c));
+  const v = r - r0;
+  const u = c - c0;
+  const at = (dr: number, dc: number) => gridValueAt(grid, r0 + dr, c0 + dc);
+
+  return (
+    (at(0, 0) * (1 - u) + at(0, 1) * u) * (1 - v) +
+    (at(1, 0) * (1 - u) + at(1, 1) * u) * v
+  );
+};
+
+export type ProfilePointType = { distance: number; height: number };
+
+/**
+ * Heights along a straight line on the ground, about a cell apart.
+ *
+ * @param {GridInterface} grid - Heights in m.
+ * @param {GridPositionInterface} from - Where it starts, on the grid.
+ * @param {GridPositionInterface} to - Where it ends.
+ * @returns {ProfilePointType[]} Each sample's distance from the start, in m, and height.
+ */
+export const profile = (
+  grid: GridInterface,
+  from: GridPositionInterface,
+  to: GridPositionInterface
+): ProfilePointType[] => {
+  const rows = to.row - from.row;
+  const columns = to.column - from.column;
+  const length = Math.hypot(rows * grid.cellSize.y, columns * grid.cellSize.x);
+  const steps = Math.max(1, Math.ceil(Math.hypot(rows, columns)));
+
+  return Array.from({ length: steps + 1 }, (_, i) => ({
+    distance: (length * i) / steps,
+    height: heightBetween(grid, {
+      row: from.row + (rows * i) / steps,
+      column: from.column + (columns * i) / steps
+    })
+  }));
+};
+
+/**
+ * A profile's figures: its length, the rise from start to end, its highest
+ * and lowest points, and its steepest grade between samples.
+ *
+ * @param {ProfilePointType[]} points - The profile, as `profile` gives.
+ * @returns {{ length: number, rise: number, highest: number, lowest: number, steepest: number }} Lengths and heights in m, the grade in degrees.
+ */
+export const profileFigures = (points: ProfilePointType[]) => {
+  const heights = points.map(({ height }) => height).filter(Number.isFinite);
+
+  let steepest = 0;
+
+  for (let i = 1; i < points.length; i++) {
+    const run = points[i]!.distance - points[i - 1]!.distance;
+    const climb = Math.abs(points[i]!.height - points[i - 1]!.height);
+
+    if (run > 0 && Number.isFinite(climb)) {
+      steepest = Math.max(steepest, (Math.atan(climb / run) * 180) / Math.PI);
+    }
+  }
+
+  return {
+    length: points.at(-1)?.distance ?? 0,
+    rise: (points.at(-1)?.height ?? NaN) - (points[0]?.height ?? NaN),
+    highest: Math.max(...heights),
+    lowest: Math.min(...heights),
+    steepest
+  };
+};

@@ -340,6 +340,144 @@ test.describe('on a desktop', () => {
     await expect(centre).toHaveText(first!);
   });
 
+  test('shades steep ground in both views, and counts it in the selected section', async ({
+    page
+  }) => {
+    await openTerrain(page);
+
+    const section = page.locator('#terrainSection');
+    const term = section.locator('dt', { hasText: 'Steeper than' });
+    const share = section
+      .locator('div', { hasText: 'Steeper than' })
+      .locator('dd');
+
+    await expect(section).toContainText('Steepest slope');
+    await expect(term).toHaveText('Steeper than 15°');
+
+    const before = await readCanvas(page);
+
+    await page.locator('label[for="terrainSteep"]').click();
+    await expect(page.locator('#terrainSteep')).toBeChecked();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+
+    const at15 = await share.textContent();
+
+    await page.locator('#terrainSlopeLimit').selectOption('5');
+    await expect(term).toHaveText('Steeper than 5°');
+    await expect(share).not.toHaveText(at15!);
+
+    await page.getByLabel('2D map').check();
+    await nextFrames(page);
+
+    const shaded = await readCanvas(page);
+
+    await page.locator('label[for="terrainSteep"]').click();
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(shaded.sum);
+  });
+
+  test('draws a profile by two clicks, or Enter at two sections, and clears it', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const figures = page.locator('#terrainProfile');
+    const clear = page.locator('#terrainProfileClear');
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+    const click = (x: number, y: number) =>
+      page.mouse.click(
+        canvas!.x + canvas!.width * x,
+        canvas!.y + canvas!.height * y
+      );
+    const centre = page
+      .locator('#terrainSection div', { hasText: 'Centre' })
+      .locator('dd');
+    const selected = await centre.textContent();
+
+    await expect(figures).toContainText('Pick Draws a profile');
+    await expect(clear).toBeDisabled();
+
+    await page.getByLabel('Draws a profile').check();
+    await click(0.4, 0.45);
+    await expect(figures).toContainText('Click where it ends');
+    await click(0.6, 0.55);
+    await expect(figures).toContainText('Length');
+    await expect(figures).toContainText('Rise');
+    await expect(figures).toContainText('Steepest grade');
+    await expect(page.locator('#terrainProfileChart polyline')).toHaveCount(1);
+    // Clicking draws, and doesn't select
+    await expect(centre).toHaveText(selected!);
+
+    await clear.click();
+    await expect(figures).toContainText('Click where it starts');
+    await expect(page.locator('#terrainProfileChart svg')).toHaveCount(0);
+
+    // From section to section, two 1 km grid squares east
+    await page.locator('#terrainCanvas').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await expect(figures.locator('div', { hasText: 'Length' })).toHaveText(
+      'Length2 km'
+    );
+  });
+
+  test('keeps the view in the address, and opens on it again', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    await page.locator('#terrainGridSize').selectOption('500');
+    await page.locator('#terrainSectionSize').selectOption('2');
+    await page.locator('label[for="terrainSteep"]').click();
+    await page.locator('#terrainZoomIn').click();
+    await page.mouse.click(
+      canvas!.x + canvas!.width * 0.4,
+      canvas!.y + canvas!.height * 0.45
+    );
+    await page.getByLabel('Draws a profile').check();
+    await page.mouse.click(
+      canvas!.x + canvas!.width * 0.45,
+      canvas!.y + canvas!.height * 0.5
+    );
+    await page.mouse.click(
+      canvas!.x + canvas!.width * 0.55,
+      canvas!.y + canvas!.height * 0.5
+    );
+    await expect(page).toHaveURL(
+      /\?site=jezero&grid=500&section=2&steep=on&zoom=1\.5,0,0&select=[\d.]+,[\d.]+&profile=[\d.]+,[\d.]+,[\d.]+,[\d.]+$/
+    );
+
+    const section = await page.locator('#terrainSection').textContent();
+
+    await page.reload();
+    await expect(status(page)).toBeEmpty();
+    await expect(page.locator('#terrainSection')).toHaveText(section!);
+    await expect(page.locator('#terrainGridSize')).toHaveValue('500');
+    await expect(page.locator('#terrainSectionSize')).toHaveValue('2');
+    await expect(page.locator('#terrainSteep')).toBeChecked();
+    await expect(page.locator('#terrainProfile')).toContainText('Length');
+  });
+
+  test('ignores values in the address it can’t use', async ({ page }) => {
+    await page.goto(
+      'terrain.html?site=jezero&grid=7&section=99&zoom=a,b,c&select=1e9,-1e9&profile=x'
+    );
+    await expect(page.locator('#terrainTitle')).toHaveText('Jezero Crater');
+    await expect(status(page)).toBeEmpty();
+    await expect(page.locator('#terrainGridSize')).toHaveValue('0');
+    await expect(page.locator('#terrainSectionSize')).toHaveValue('4');
+    // The selection, put back on the plot
+    await expect(page.locator('#terrainSection')).toContainText('Size');
+    await expect(page.locator('#terrainProfile')).toContainText(
+      'Pick Draws a profile'
+    );
+  });
+
   test('has no accessibility violations', async ({ page }) => {
     await openTerrain(page);
 
