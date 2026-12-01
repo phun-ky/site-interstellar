@@ -155,8 +155,29 @@ const drawOutlines = (
   context.restore();
 };
 
-/** Each grid square's share of steep ground: see `squareShares`. */
-export type SteepType = { squares: GridSquaresType; shares: Float64Array };
+/** Each grid square's share of some ground, such as steep: see `squareShares`. */
+export type SharesType = { squares: GridSquaresType; shares: Float64Array };
+
+/** How much of a grid square's ground is visible ground's light wash at most, in %. */
+const SEEN_TINT = 28;
+/** A viewpoint: a ring round a dot, in the text colour. */
+const drawViewpoint = (
+  context: CanvasRenderingContext2D,
+  { x, y }: { x: number; y: number },
+  colors: TerrainColorsType
+): void => {
+  context.save();
+  context.strokeStyle = colors.text;
+  context.fillStyle = colors.text;
+  context.lineWidth = 2;
+  context.beginPath();
+  context.arc(x, y, 7, 0, Math.PI * 2);
+  context.stroke();
+  context.beginPath();
+  context.arc(x, y, 2.5, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+};
 
 /**
  * A section to highlight: a marked place's, the selected one, or the one
@@ -198,7 +219,10 @@ export type Draw3dOptionsType = {
   markers: MarkerType[];
   sections: SectionDrawType[];
   /** The grid squares' steep ground, or none. */
-  steep: SteepType | null;
+  steep: SharesType | null;
+  /** The grid squares' ground seen from the viewpoint, or none. */
+  seen: SharesType | null;
+  viewpoint: GridPositionInterface | null;
   /** The profile's ends, on the full grid: none, one or two. */
   profile: GridPositionInterface[];
   /** Marked areas' outlines, on the full grid. */
@@ -232,6 +256,8 @@ export const drawTerrain3d = (
     markers,
     sections,
     steep,
+    seen,
+    viewpoint,
     profile,
     outlines: areaOutlines,
     zoom,
@@ -365,9 +391,10 @@ export const drawTerrain3d = (
     const mix = (color: string, percent: number, under: string) =>
       `color-mix(in srgb, ${color} ${percent}%, ${under})`;
     // The square cut by the grid lines through it, each piece with its
-    // ground: tinted by its grid square's share of steep ground
+    // ground: tinted by its grid square's share of steep ground, and lit by
+    // its share of ground seen
     const cuts = (from: number, origin: number, step: number) =>
-      steep
+      steep || seen
         ? [
             from,
             ...linesBetween(origin, step, from, from + 1).filter(
@@ -383,18 +410,22 @@ export const drawTerrain3d = (
         const top = rowCuts[i]!;
         const left = columnCuts[j]!;
         const middle = { row: (top + bottom) / 2, column: (left + right) / 2 };
-        const share = steep
-          ? steep.shares[squareIndex(steep.squares, middle)]!
-          : 0;
+        const shareOf = (data: SharesType | null) =>
+          data ? data.shares[squareIndex(data.squares, middle)]! : 0;
+        const steepShare = shareOf(steep);
+        const seenShare = shareOf(seen);
+        const ground = steepShare
+          ? mix(colors.steep, Math.round(steepShare * 70), colors.background)
+          : colors.background;
 
         return {
           top,
           bottom,
           left,
           right,
-          ground: share
-            ? mix(colors.steep, Math.round(share * 70), colors.background)
-            : colors.background
+          ground: seenShare
+            ? mix(colors.text, Math.round(seenShare * SEEN_TINT), ground)
+            : ground
         };
       })
     );
@@ -566,6 +597,8 @@ export const drawTerrain3d = (
   drawOutlines(context, onGround, areaOutlines, colors);
   drawProfile(context, onGround, profile, colors);
 
+  if (viewpoint) drawViewpoint(context, onGround(viewpoint), colors);
+
   return (point) => {
     // The nearest square under the point: the last painted
     for (let i = squares.length - 1; i >= 0; i--) {
@@ -620,7 +653,9 @@ export type Draw2dOptionsType = {
   grid: GridInterface;
   /** The shaded relief, drawn once per site: see {@link shadeRelief}. */
   relief: HTMLCanvasElement | OffscreenCanvas;
-  steep: SteepType | null;
+  steep: SharesType | null;
+  seen: SharesType | null;
+  viewpoint: GridPositionInterface | null;
   profile: GridPositionInterface[];
   outlines: GridPositionInterface[][];
   /** The 3D view's mesh, which the grid lines follow, as there. */
@@ -730,6 +765,8 @@ export const drawTerrain2d = (
     grid,
     relief,
     steep,
+    seen,
+    viewpoint,
     profile,
     outlines,
     mesh,
@@ -794,20 +831,20 @@ export const drawTerrain2d = (
     toCanvas(fromMesh({ row, column }, factor));
   const first = meshToCanvas(0, 0);
   const last = meshToCanvas(mesh.rows - 1, mesh.columns - 1);
+  // Each grid square tinted by its share of steep ground, and lit by its
+  // share of ground seen
+  const tintSquares = (data: SharesType, color: string, most: number) => {
+    const { lines: squareLines, first, columns } = data.squares;
+    const edge = (axis: 'row' | 'column', n: number, count: number) =>
+      Math.min(
+        count - 1,
+        Math.max(0, squareLines.origin[axis] + n * squareLines.step[axis])
+      );
 
-  // Each grid square tinted by its share of steep ground
-  if (steep) {
-    const { lines: squareLines, first, columns } = steep.squares;
-
-    context.fillStyle = colors.steep;
-    steep.shares.forEach((share, k) => {
+    context.fillStyle = color;
+    data.shares.forEach((share, k) => {
       if (!share) return;
 
-      const edge = (axis: 'row' | 'column', n: number, count: number) =>
-        Math.min(
-          count - 1,
-          Math.max(0, squareLines.origin[axis] + n * squareLines.step[axis])
-        );
       const kr = Math.floor(k / columns) + first.row;
       const kc = (k % columns) + first.column;
       const from = meshToCanvas(
@@ -819,11 +856,15 @@ export const drawTerrain2d = (
         edge('column', kc + 1, mesh.columns)
       );
 
-      context.globalAlpha = share * 0.7;
+      context.globalAlpha = share * most;
       context.fillRect(from.x, from.y, to.x - from.x, to.y - from.y);
     });
     context.globalAlpha = 1;
-  }
+  };
+
+  if (steep) tintSquares(steep, colors.steep, 0.7);
+
+  if (seen) tintSquares(seen, colors.text, SEEN_TINT / 100);
 
   if (showGrid) {
     context.strokeStyle = colors.grid;
@@ -880,6 +921,8 @@ export const drawTerrain2d = (
 
   drawOutlines(context, toCanvas, outlines, colors);
   drawProfile(context, toCanvas, profile, colors);
+
+  if (viewpoint) drawViewpoint(context, toCanvas(viewpoint), colors);
 
   // Scale bar, bottom left, for the length on show
   const shown = scale * zoom.zoom;

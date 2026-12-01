@@ -24,6 +24,7 @@ import {
   terrainStats,
   toMesh,
   unzoomPoint,
+  viewshed,
   zoomAbout,
   zoomPoint
 } from '../terrain-math';
@@ -351,7 +352,7 @@ describe('gridSquares and squareIndex', () => {
 });
 
 describe('squareShares', () => {
-  test('gives each grid square the share of its cells over the limit', () => {
+  test('gives each grid square the share of its cells that pass', () => {
     // Steep on the east half of a 4 × 4 grid; squares 2 cells a side
     const slopes = grid(
       4,
@@ -363,7 +364,10 @@ describe('squareShares', () => {
       { rows: 4, columns: 4 }
     );
 
-    assert.deepEqual([...squareShares(slopes, squares, 1, 30)], [0, 1, 0, 1]);
+    assert.deepEqual(
+      [...squareShares(slopes, squares, 1, (s) => s > Math.PI / 6)],
+      [0, 1, 0, 1]
+    );
   });
 });
 
@@ -424,5 +428,36 @@ describe('profileFigures', () => {
       { ...figures, steepest: Math.round(figures.steepest) },
       { length: 20, rise: 7, highest: 15, lowest: 5, steepest: 45 }
     );
+  });
+});
+
+describe('viewshed', () => {
+  // 3 rows of 10 m cells, flat but for a 10 m wall down column 5
+  const wall = grid(
+    3,
+    11,
+    Array.from({ length: 33 }, (_, i) => (i % 11 === 5 ? 10 : 0))
+  );
+  const row = (seen: { values: ArrayLike<number> }, r: number) =>
+    Array.from(seen.values).slice(r * 11, r * 11 + 11);
+
+  test('sees up to and onto a wall, and not behind it', () => {
+    const seen = viewshed(wall, { row: 1, column: 0 }, 2, Infinity);
+
+    assert.deepEqual(row(seen, 1), [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
+  });
+
+  test('sees over it from higher up', () => {
+    const seen = viewshed(wall, { row: 1, column: 0 }, 100, Infinity);
+
+    assert.deepEqual(row(seen, 1), Array(11).fill(1));
+  });
+
+  test('loses flat ground past the horizon on a small body', () => {
+    // From 2 m up, the horizon is √(2Rh) = 20 m away on a 100 m body
+    const flat = grid(3, 11, Array(33).fill(0));
+    const seen = viewshed(flat, { row: 1, column: 0 }, 2, 100);
+
+    assert.deepEqual(row(seen, 1), [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

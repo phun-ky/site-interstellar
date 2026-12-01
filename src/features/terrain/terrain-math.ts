@@ -499,42 +499,41 @@ export const squareIndex = (
 };
 
 /**
- * Each grid square's share of ground steeper than a limit, by its index:
- * every full grid cell counts in the square its centre is in.
+ * Each grid square's share of cells that pass a test, by its index: every
+ * full grid cell with a value counts in the square its centre is in.
  *
- * @param {GridInterface} slopes - The full grid's slopes, in radians.
+ * @param {GridInterface} grid - A full grid of values, such as slopes.
  * @param {GridSquaresType} squares - The squares.
  * @param {number} factor - Full grid cells to a mesh cell.
- * @param {number} limit - The limit, in degrees.
+ * @param {(value: number) => boolean} test - Whether a cell counts.
  * @returns {Float64Array} Each square's share, 0 to 1.
  */
 export const squareShares = (
-  slopes: GridInterface,
+  grid: GridInterface,
   squares: GridSquaresType,
   factor: number,
-  limit: number
+  test: (value: number) => boolean
 ): Float64Array => {
-  const over = new Float64Array(squares.rows * squares.columns);
-  const all = new Float64Array(over.length);
-  const steep = (limit * Math.PI) / 180;
+  const passed = new Float64Array(squares.rows * squares.columns);
+  const all = new Float64Array(passed.length);
 
-  slopes.values.forEach((s, i) => {
-    if (!Number.isFinite(s)) return;
+  grid.values.forEach((v, i) => {
+    if (!Number.isFinite(v)) return;
 
     const k = squareIndex(
       squares,
       toMesh(
-        { row: Math.floor(i / slopes.columns), column: i % slopes.columns },
+        { row: Math.floor(i / grid.columns), column: i % grid.columns },
         factor
       )
     );
 
     all[k]!++;
 
-    if (s > steep) over[k]!++;
+    if (test(v)) passed[k]!++;
   });
 
-  return over.map((n, k) => (all[k] ? n / all[k]! : 0));
+  return passed.map((n, k) => (all[k] ? n / all[k]! : 0));
 };
 
 /**
@@ -697,4 +696,74 @@ export const profileFigures = (points: ProfilePointType[]) => {
     lowest: Math.min(...heights),
     steepest
   };
+};
+
+/**
+ * The ground seen from a point `height` m above it: 1 where a cell can be
+ * seen, 0 where it can't, missing where the grid is. Rays go from the point
+ * to every cell on the grid's edge, about half a cell a step, and a cell is
+ * seen when nothing nearer on any ray rises above the line to it. The
+ * body's curve drops far ground below it.
+ *
+ * @param {GridInterface} grid - Heights in m.
+ * @param {GridPositionInterface} from - The point, on the grid.
+ * @param {number} height - How far above the ground the eye is, in m.
+ * @param {number} radius - The body's radius, in m.
+ * @returns {GridInterface} The ground seen.
+ */
+export const viewshed = (
+  grid: GridInterface,
+  from: GridPositionInterface,
+  height: number,
+  radius: number
+): GridInterface => {
+  const { rows, columns, cellSize } = grid;
+  const seen = new Float64Array(rows * columns);
+  const eye = heightBetween(grid, from) + height;
+  const edge: GridPositionInterface[] = [];
+
+  for (let column = 0; column < columns; column++) {
+    edge.push({ row: 0, column }, { row: rows - 1, column });
+  }
+
+  for (let row = 1; row < rows - 1; row++) {
+    edge.push({ row, column: 0 }, { row, column: columns - 1 });
+  }
+
+  for (const to of edge) {
+    const dr = to.row - from.row;
+    const dc = to.column - from.column;
+    const steps = Math.ceil(Math.hypot(dr, dc) * 2);
+
+    let steepest = -Infinity;
+
+    for (let i = 1; i <= steps; i++) {
+      const row = from.row + (dr * i) / steps;
+      const column = from.column + (dc * i) / steps;
+      const ground = heightBetween(grid, { row, column });
+
+      if (Number.isNaN(ground)) continue;
+
+      const d = Math.hypot(
+        ((dr * i) / steps) * cellSize.y,
+        ((dc * i) / steps) * cellSize.x
+      );
+      const angle = (ground - (d * d) / (2 * radius) - eye) / d;
+
+      if (angle >= steepest) {
+        seen[Math.round(row) * columns + Math.round(column)] = 1;
+      }
+
+      steepest = Math.max(steepest, angle);
+    }
+  }
+
+  seen[Math.round(from.row) * columns + Math.round(from.column)] = 1;
+
+  return createGrid({
+    rows,
+    columns,
+    cellSize,
+    values: seen.map((v, i) => (Number.isNaN(grid.values[i]!) ? NaN : v))
+  });
 };

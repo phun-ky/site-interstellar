@@ -13,7 +13,7 @@ import {
   type MarkerType,
   type PickType,
   type SectionDrawType,
-  type SteepType,
+  type SharesType,
   type TerrainColorsType
 } from './draw-terrain';
 import {
@@ -45,7 +45,8 @@ import {
   type GridLinesType,
   type SectionType,
   type TerrainStatsType,
-  type ZoomType
+  type ZoomType,
+  viewshed
 } from './terrain-math';
 
 /** The most mesh cells along a side in the 3D view, to keep turning smooth. */
@@ -64,6 +65,12 @@ const SECTION_SIZES = [1, 2, 4, 6, 8];
 /** Slope limits offered, in degrees: steeper ground is shaded and counted. */
 const SLOPE_LIMITS = [5, 10, 15, 20, 25, 30, 35];
 const DEFAULT_SLOPE_LIMIT = 15;
+/**
+ * Viewpoint heights offered, in m above the ground: a rover's mast camera
+ * (Perseverance's is about 2 m up), a tower, a drone, an aircraft.
+ */
+const EYE_HEIGHTS = [2, 10, 100, 1000];
+const DEFAULT_EYE_HEIGHT = 2;
 /** A marked place's section, in grid squares a side. */
 const MARKED_SIZE = 4;
 const ZOOM_STEP = 1.5;
@@ -91,6 +98,8 @@ const coordinates = ({
   longitude: number;
 }) => `${angle(latitude, 'N', 'S')}, ${angle(longitude, 'E', 'W')}`;
 
+type ClicksType = 'select' | 'profile' | 'viewpoint';
+
 type LoadedType = {
   site: TerrainSiteType;
   grid: GridInterface;
@@ -101,8 +110,8 @@ type LoadedType = {
   relief: OffscreenCanvas | null;
   /** Slopes, in radians, a cell to a cell. */
   slopes: GridInterface;
-  /** The grid squares' steep ground at a slope limit and grid size. */
-  steep: { limit: number; size: number; steep: SteepType } | null;
+  /** What's slow to work out, by kind, kept for the inputs it was made from. */
+  cache: Record<string, { key: string; value: unknown }>;
   /** Marked areas, such as a landing ellipse, with their outlines. */
   ellipses: {
     name: string;
@@ -139,7 +148,13 @@ const state = {
   /** Ground steeper than this, in degrees, is steep. */
   slopeLimit: DEFAULT_SLOPE_LIMIT,
   /** What a click on the terrain does. */
-  clicks: 'select' as 'select' | 'profile',
+  clicks: 'select' as ClicksType,
+  /** Whether to light the ground seen from the viewpoint. */
+  showSeen: false,
+  /** Where the ground is seen from, on the full grid; null is the first marked place. */
+  viewpoint: null as GridPositionInterface | null,
+  /** How far above the ground the viewpoint is, in m. */
+  eyeHeight: DEFAULT_EYE_HEIGHT,
   /** The profile's ends, on the full grid: none, one or two. */
   profile: [] as GridPositionInterface[],
   /** Whether dragging the 3D view moves it, rather than turning it. */
@@ -242,6 +257,12 @@ const createTerrainView = (): HTMLElement => {
     '',
     'terrainSlopeLimit'
   );
+  const eyeHeight = make<HTMLSelectElement>(
+    'select',
+    '',
+    '',
+    'terrainEyeHeight'
+  );
   const exaggeration = make<HTMLInputElement>(
     'input',
     '',
@@ -270,7 +291,8 @@ const createTerrainView = (): HTMLElement => {
     [
       ['terrainGrid', 'Grid lines'],
       ['terrainContours', 'Contour lines'],
-      ['terrainSteep', 'Steep ground']
+      ['terrainSteep', 'Steep ground'],
+      ['terrainSeen', 'Visible ground']
     ]
       .map(
         ([id, label]) =>
@@ -286,6 +308,17 @@ const createTerrainView = (): HTMLElement => {
   slopeLimit.append(
     ...SLOPE_LIMITS.map(
       (n) => new Option(`${n}°`, String(n), false, n === DEFAULT_SLOPE_LIMIT)
+    )
+  );
+  eyeHeight.append(
+    ...EYE_HEIGHTS.map(
+      (n) =>
+        new Option(
+          `${distance(n)} above the ground`,
+          String(n),
+          false,
+          n === DEFAULT_EYE_HEIGHT
+        )
     )
   );
   sectionSize.append(
@@ -324,12 +357,14 @@ const createTerrainView = (): HTMLElement => {
     ]),
     choices('Clicking', 'terrainClick', [
       ['select', 'Selects a section'],
-      ['profile', 'Draws a profile']
+      ['profile', 'Draws a profile'],
+      ['viewpoint', 'Sets the viewpoint']
     ]),
     layers,
     control('Grid size', gridSize),
     control('Section size', sectionSize),
     control('Slope limit', slopeLimit),
+    control('Viewpoint height', eyeHeight),
     control('Contour interval', interval),
     control('Vertical exaggeration', exaggeration, exaggerationOut),
     pad
@@ -357,6 +392,8 @@ const createTerrainView = (): HTMLElement => {
     make('div', '', 'mc-terrain-profile', 'terrainProfileChart'),
     make('dl', '', 'mc-terrain-facts', 'terrainProfile'),
     button('Clear profile', 'terrainProfileClear'),
+    make('h2', 'Viewpoint', 'mc-terrain-heading'),
+    make('dl', '', 'mc-terrain-facts', 'terrainViewpoint'),
     make('h2', 'Key items', 'mc-terrain-heading'),
     make('ul', '', 'mc-terrain-marks', 'terrainMarks'),
     credit
@@ -472,30 +509,38 @@ const render = (): void => {
       : [])
   ];
   const gridSize = currentGridSize(loaded);
+  const squares = () => gridSquares(gridLines(loaded), loaded.mesh);
+  const steep: SharesType | null = state.showSteep
+    ? remember(loaded, 'steep', `${state.slopeLimit}:${gridSize}`, () => {
+        const limit = (state.slopeLimit * Math.PI) / 180;
+        const at = squares();
 
-  // Worked out again for a new slope limit or grid size
-  if (
-    state.showSteep &&
-    (loaded.steep?.limit !== state.slopeLimit || loaded.steep.size !== gridSize)
-  ) {
-    const squares = gridSquares(gridLines(loaded), loaded.mesh);
+        return {
+          squares: at,
+          shares: squareShares(
+            loaded.slopes,
+            at,
+            loaded.factor,
+            (s) => s > limit
+          )
+        };
+      })
+    : null;
+  const seen: SharesType | null = state.showSeen
+    ? remember(loaded, 'seenSquares', `${seenKey(loaded)}:${gridSize}`, () => {
+        const at = squares();
 
-    loaded.steep = {
-      limit: state.slopeLimit,
-      size: gridSize,
-      steep: {
-        squares,
-        shares: squareShares(
-          loaded.slopes,
-          squares,
-          loaded.factor,
-          state.slopeLimit
-        )
-      }
-    };
-  }
-
-  const steep = state.showSteep ? loaded.steep!.steep : null;
+        return {
+          squares: at,
+          shares: squareShares(
+            seenGround(loaded),
+            at,
+            loaded.factor,
+            (v) => v === 1
+          )
+        };
+      })
+    : null;
   const outlines = loaded.ellipses.map(({ outline }) => outline);
 
   if (state.view === '3d') {
@@ -512,6 +557,8 @@ const render = (): void => {
       markers: loaded.markers,
       sections,
       steep,
+      seen,
+      viewpoint: state.showSeen ? viewpointOf(loaded) : null,
       profile: state.profile,
       outlines,
       zoom: state.zoom,
@@ -523,6 +570,8 @@ const render = (): void => {
       grid: loaded.grid,
       relief: loaded.relief,
       steep,
+      seen,
+      viewpoint: state.showSeen ? viewpointOf(loaded) : null,
       profile: state.profile,
       outlines,
       mesh: loaded.mesh,
@@ -540,6 +589,36 @@ const render = (): void => {
 
   writeAddress();
 };
+/** A value worked out once for its inputs, `key`, and kept until they change. */
+const remember = <T>(
+  loaded: LoadedType,
+  kind: string,
+  key: string,
+  make: () => T
+): T => {
+  if (loaded.cache[kind]?.key !== key) {
+    loaded.cache[kind] = { key, value: make() };
+  }
+
+  return loaded.cache[kind]!.value as T;
+};
+const viewpointOf = (loaded: LoadedType) =>
+  state.viewpoint ?? firstPlace(loaded);
+const seenKey = (loaded: LoadedType) => {
+  const { row, column } = viewpointOf(loaded);
+
+  return `${row},${column},${state.eyeHeight}`;
+};
+/** The ground seen from the viewpoint, a cell to a cell. */
+const seenGround = (loaded: LoadedType) =>
+  remember(loaded, 'seen', seenKey(loaded), () =>
+    viewshed(
+      loaded.grid,
+      viewpointOf(loaded),
+      state.eyeHeight,
+      loaded.site.projection.R
+    )
+  );
 const schedule = (): void => {
   if (!state.frame) state.frame = requestAnimationFrame(render);
 };
@@ -549,9 +628,13 @@ const hint = () =>
       ? 'Drag to turn and tilt, Shift-drag to move, scroll to zoom'
       : 'Drag to move, scroll to zoom'
   }, and ${
-    state.clicks === 'profile'
-      ? 'click two points for a profile, or press Enter for the selected section’s centre'
-      : 'click to select a section'
+    {
+      select: 'click to select a section',
+      profile:
+        'click two points for a profile, or press Enter for the selected section’s centre',
+      viewpoint:
+        'click to set the viewpoint, or press Enter for the selected section’s centre'
+    }[state.clicks]
   }.`;
 /** A row of figures, as in the info column. */
 const fact = (term: string, value: string) => {
@@ -601,6 +684,11 @@ const firstPlace = (loaded: LoadedType): GridPositionInterface =>
 /** Selects the section the page opens on. */
 const selectFirst = (loaded: LoadedType): void =>
   select(loaded, firstPlace(loaded));
+/** Sets the viewpoint, and shows what it sees. */
+const setViewpoint = (place: GridPositionInterface): void => {
+  state.viewpoint = place;
+  state.showSeen = true;
+};
 /** Starts a profile at a place, or ends the one started there. */
 const addProfileEnd = (place: GridPositionInterface): void => {
   state.profile =
@@ -624,6 +712,52 @@ const profileChart = (
     .join(' ');
 
   return `<svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,100 ${line} 300,100"/><polyline points="${line}" vector-effect="non-scaling-stroke"/></svg>`;
+};
+/** Fills the viewpoint's figures: where it is, and how much it sees. */
+const describeViewpoint = (loaded: LoadedType): void => {
+  const out = byId('terrainViewpoint');
+
+  if (!state.showSeen) {
+    out.replaceChildren(
+      fact(
+        'Viewpoint',
+        'Turn on Visible ground, or pick Sets the viewpoint under Clicking'
+      )
+    );
+
+    return;
+  }
+
+  const from = viewpointOf(loaded);
+  const { values, columns, cellSize } = seenGround(loaded);
+
+  let seen = 0;
+  let all = 0;
+  let farthest = 0;
+
+  values.forEach((v, i) => {
+    if (Number.isNaN(v)) return;
+
+    all++;
+
+    if (v !== 1) return;
+
+    seen++;
+    farthest = Math.max(
+      farthest,
+      Math.hypot(
+        (Math.floor(i / columns) - from.row) * cellSize.y,
+        ((i % columns) - from.column) * cellSize.x
+      )
+    );
+  });
+
+  out.replaceChildren(
+    fact('Where', coordinates(siteCoordinates(loaded.site, from))),
+    fact('Eye height', `${distance(state.eyeHeight)} above the ground`),
+    fact('Ground seen', `${number.format((seen / all) * 100)}% of the plot`),
+    fact('Farthest seen', distance(farthest))
+  );
 };
 /** Fills the profile's chart and figures. */
 const describeProfile = (loaded: LoadedType): void => {
@@ -717,6 +851,8 @@ const update = (): void => {
   byId<HTMLInputElement>('terrainContours').checked = state.showContours;
   byId<HTMLInputElement>('terrainGrid').checked = state.showGrid;
   byId<HTMLInputElement>('terrainSteep').checked = state.showSteep;
+  byId<HTMLInputElement>('terrainSeen').checked = state.showSeen;
+  byId<HTMLSelectElement>('terrainEyeHeight').value = String(state.eyeHeight);
   byId<HTMLSelectElement>('terrainSlopeLimit').value = String(state.slopeLimit);
   byId<HTMLSelectElement>('terrainSectionSize').value = String(
     state.sectionSize
@@ -760,6 +896,7 @@ const update = (): void => {
     describeSection(loaded);
     describeProfile(loaded);
     describeMarks(loaded);
+    describeViewpoint(loaded);
 
     byId('terrainCanvas').setAttribute(
       'aria-label',
@@ -917,7 +1054,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
       markers,
       relief: null,
       slopes: slopeGrid(grid),
-      steep: null,
+      cache: {},
       ellipses: (site.ellipses ?? []).map(
         ({ name, latitude, longitude, length, width, azimuth }) => {
           const ellipse = {
@@ -946,6 +1083,7 @@ const loadSite = async (site: TerrainSiteType): Promise<void> => {
     state.zoom = NO_ZOOM;
     state.hover = null;
     state.profile = [];
+    state.viewpoint = null;
     selectFirst(state.loaded);
     describe(state.loaded);
 
@@ -1042,6 +1180,19 @@ const writeAddress = (): void => {
       );
     }
 
+    if (state.showSeen) params.set('visible', 'on');
+
+    if (state.viewpoint) {
+      params.set(
+        'viewpoint',
+        `${round(state.viewpoint.row)},${round(state.viewpoint.column)}`
+      );
+    }
+
+    if (state.eyeHeight !== DEFAULT_EYE_HEIGHT) {
+      params.set('eye', String(state.eyeHeight));
+    }
+
     const query = `?${params.toString().replaceAll('%2C', ',')}`;
 
     if (query !== location.search) history.replaceState(null, '', query);
@@ -1074,6 +1225,8 @@ const readAddress = (loaded: LoadedType, params: URLSearchParams): void => {
   const zoom = numbers('zoom', 3);
   const selectAt = numbers('select', 2);
   const ends = numbers('profile', 2, 4);
+  const viewpoint = numbers('viewpoint', 2);
+  const eye = Number(params.get('eye'));
 
   if (params.get('view') === '2d') state.view = '2d';
 
@@ -1123,6 +1276,12 @@ const readAddress = (loaded: LoadedType, params: URLSearchParams): void => {
       ...(ends[2] === undefined ? [] : [place(ends.slice(2))])
     ];
   }
+
+  state.showSeen = params.get('visible') === 'on';
+
+  if (viewpoint) state.viewpoint = place(viewpoint);
+
+  if (EYE_HEIGHTS.includes(eye)) state.eyeHeight = eye;
 };
 const turn = (yaw: number, pitch: number) => {
   state.camera = {
@@ -1187,12 +1346,20 @@ const wire = (root: HTMLElement): void => {
       state.showSteep = (target as HTMLInputElement).checked;
     }
 
+    if (target.id === 'terrainSeen') {
+      state.showSeen = (target as HTMLInputElement).checked;
+    }
+
+    if (target.id === 'terrainEyeHeight') {
+      state.eyeHeight = Number(target.value);
+    }
+
     if (target.id === 'terrainSlopeLimit') {
       state.slopeLimit = Number(target.value);
     }
 
     if (target.name === 'terrainClick') {
-      state.clicks = target.value as 'select' | 'profile';
+      state.clicks = target.value as ClicksType;
     }
 
     if (target.id === 'terrainInterval') state.interval = Number(target.value);
@@ -1373,6 +1540,7 @@ const wire = (root: HTMLElement): void => {
 
     if (place && state.loaded) {
       if (state.clicks === 'profile') addProfileEnd(place);
+      else if (state.clicks === 'viewpoint') setViewpoint(place);
       else select(state.loaded, place);
 
       update();
@@ -1387,8 +1555,10 @@ const wire = (root: HTMLElement): void => {
       ArrowRight: [0, 1]
     }[event.key];
 
-    if (event.key === 'Enter' && state.clicks === 'profile' && state.selected) {
-      addProfileEnd(middle(state.selected));
+    if (event.key === 'Enter' && state.clicks !== 'select' && state.selected) {
+      if (state.clicks === 'profile') addProfileEnd(middle(state.selected));
+      else setViewpoint(middle(state.selected));
+
       update();
 
       return;

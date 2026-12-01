@@ -415,6 +415,62 @@ test.describe('on a desktop', () => {
     expect((await readCanvas(page)).sum).not.toBe(coarse.sum);
   });
 
+  test('lights the ground seen from a viewpoint, set by a click or by Enter', async ({
+    page
+  }) => {
+    await openTerrain(page, 'jezero');
+
+    const figures = page.locator('#terrainViewpoint');
+    const figure = (term: string) =>
+      figures.locator('div', { hasText: term }).locator('dd');
+    const percent = async () =>
+      Number.parseFloat((await figure('Ground seen').textContent())!);
+    const selected = page
+      .locator('#terrainSection div', { hasText: 'Centre' })
+      .locator('dd');
+
+    await expect(figures).toContainText('Turn on Visible ground');
+
+    const before = await readCanvas(page);
+
+    // From the landing site, 2 m up, to begin with
+    await page.locator('label[for="terrainSeen"]').click();
+    await expect(figure('Where')).toHaveText('18.4447° N, 77.4508° E');
+    await expect(figure('Eye height')).toHaveText('2 m above the ground');
+    await expect(figure('Ground seen')).toHaveText(/^[\d.]+% of the plot$/);
+    await expect(figure('Farthest seen')).toHaveText(/km$/);
+    await nextFrames(page);
+    expect((await readCanvas(page)).sum).not.toBe(before.sum);
+
+    // Higher up sees more
+    const low = await percent();
+
+    await page.locator('#terrainEyeHeight').selectOption('1000');
+    await expect(figure('Eye height')).toHaveText('1 km above the ground');
+    expect(await percent()).toBeGreaterThan(low);
+
+    // A click sets it, and doesn't select
+    const centre = await selected.textContent();
+    const canvas = await page.locator('#terrainCanvas').boundingBox();
+
+    await page.getByLabel('Sets the viewpoint').check();
+    await page.mouse.click(
+      canvas!.x + canvas!.width * 0.4,
+      canvas!.y + canvas!.height * 0.45
+    );
+    await expect(figure('Where')).not.toHaveText('18.4447° N, 77.4508° E');
+    await expect(selected).toHaveText(centre!);
+    await expect(page).toHaveURL(
+      /&visible=on&viewpoint=[\d.]+,[\d.]+&eye=1000$/
+    );
+
+    // Enter puts it on the selected section's centre
+    await page.locator('#terrainCanvas').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await expect(figure('Where')).toHaveText((await selected.textContent())!);
+  });
+
   test('draws a profile by two clicks, or Enter at two sections, and clears it', async ({
     page
   }) => {
