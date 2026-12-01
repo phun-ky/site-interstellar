@@ -116,6 +116,16 @@
         "longitude": 77.4508
       }
     ],
+    "ellipses": [
+      {
+        "name": "Landing ellipse",
+        "latitude": 18.4663,
+        "longitude": 77.4298,
+        "length": 7700,
+        "width": 6600,
+        "azimuth": null
+      }
+    ],
     "credit": {
       "text": "CTX DTM K23_062530 / K23_062319: NASA/JPL/MSSS, USGS Astrogeology Analysis Ready Data",
       "url": "https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms"

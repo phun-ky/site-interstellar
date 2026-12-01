@@ -46,6 +46,19 @@ export type TerrainSiteType = {
   transform: GeoTransformInterface;
   /** Places to mark, in degrees. */
   markers: { name: string; latitude: number; longitude: number }[];
+  /**
+   * Areas to mark, such as a landing ellipse: the centre in degrees, the
+   * long and short axes in m, and the long one's turn, in degrees clockwise
+   * from north, or null where it isn't published.
+   */
+  ellipses?: {
+    name: string;
+    latitude: number;
+    longitude: number;
+    length: number;
+    width: number;
+    azimuth: number | null;
+  }[];
   credit: { text: string; url: string };
 };
 
