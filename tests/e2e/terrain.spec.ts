@@ -25,6 +25,7 @@ const readCanvas = (page: Page) =>
     const { data } = canvas
       .getContext('2d')!
       .getImageData(0, 0, canvas.width, canvas.height);
+
     let sum = 0;
     let drawn = 0;
 
@@ -660,6 +661,7 @@ test.describe('on a desktop', () => {
       canvas!.y + canvas!.height * 0.5
     );
     await expect(page).toHaveURL(
+      // eslint-disable-next-line @stylistic/max-len -- one regex, readable as the URL it matches
       /\?site=jezero&grid=500&section=2&steep=on&zoom=1\.5,0,0&select=[\d.]+,[\d.]+&profile=[\d.]+,[\d.]+,[\d.]+,[\d.]+$/
     );
 
