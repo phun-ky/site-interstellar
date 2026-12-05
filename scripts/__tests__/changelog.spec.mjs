@@ -28,7 +28,7 @@ describe('parseEntries', () => {
         type: 'feat',
         subject: '🎸 Draw stars',
         date: '2026-11-12',
-        sha: `m111`.padEnd(40, '0'),
+        sha: 'm111'.padEnd(40, '0'),
         pr: 111
       },
       {

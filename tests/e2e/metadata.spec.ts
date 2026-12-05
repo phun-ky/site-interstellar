@@ -13,7 +13,6 @@ const meta = async (page: Page, selector: string): Promise<string> => {
 
   return (await tags.getAttribute('content')) ?? '';
 };
-
 /** The width and height a PNG declares in its header. */
 const pngSize = async (
   request: APIRequestContext,

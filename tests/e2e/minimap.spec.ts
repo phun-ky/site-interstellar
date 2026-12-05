@@ -11,6 +11,7 @@ const drawn = (page: Page) =>
     const { data } = (
       canvas.getContext('2d') as CanvasRenderingContext2D
     ).getImageData(0, 0, canvas.width, canvas.height);
+
     let lit = 0;
     let amber = 0;
 

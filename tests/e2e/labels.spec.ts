@@ -16,7 +16,6 @@ const overlap = (a: BoxType, b: BoxType): boolean =>
   b.left < a.left + a.width &&
   a.top < b.top + b.height &&
   b.top < a.top + a.height;
-
 /**
  * The labels drawn in the last frame, and the pairs of them that overlap,
  * along with any label over the locked body's reticle (14 px either side of

@@ -12,13 +12,11 @@ const box = async (locator: Locator): Promise<Box> => {
 
   return found as Box;
 };
-
 const overlaps = (a: Box, b: Box): boolean =>
   a.x < b.x + b.width &&
   b.x < a.x + a.width &&
   a.y < b.y + b.height &&
   b.y < a.y + a.height;
-
 /** No part of the page scrolls sideways. */
 const horizontalOverflow = (page: Page): Promise<number> =>
   page.evaluate(
@@ -26,7 +24,6 @@ const horizontalOverflow = (page: Page): Promise<number> =>
       document.documentElement.scrollWidth -
       document.documentElement.clientWidth
   );
-
 const systemsButton = (page: Page) =>
   page.locator('.mc-dock').getByRole('button', { name: 'Systems' });
 
