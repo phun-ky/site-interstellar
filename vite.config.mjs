@@ -60,11 +60,13 @@ export default defineConfig({
       // The app, and the page GitHub Pages serves for unknown paths
       input: {
         main: 'index.html',
-        notFound: '404.html'
+        notFound: '404.html',
+        terrain: 'terrain.html'
       },
       output: {
         postBanner: banner,
-        entryFileNames: 'js/main.js',
+        // js/main.js for the map, js/terrain.js for the terrain page
+        entryFileNames: ({ name }) => `js/${name}.js`,
         chunkFileNames: 'js/[name]-[hash].js',
         assetFileNames: (assetInfo) => {
           if (!assetInfo.names.some((name) => name.endsWith('.css'))) {
@@ -74,6 +76,11 @@ export default defineConfig({
           // The lazily loaded Bodies drawer's styles (#14)
           if (assetInfo.names.some((name) => name.startsWith('bodies'))) {
             return 'css/bodies-[hash].css';
+          }
+
+          // The terrain page's styles
+          if (assetInfo.names.some((name) => name.startsWith('terrain'))) {
+            return 'css/terrain-[hash].css';
           }
 
           // The lazily loaded focus view's styles

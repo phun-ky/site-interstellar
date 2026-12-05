@@ -18,6 +18,8 @@ import { getOrbitState } from '../celestial-bodies/utils/get-orbit-state';
 import { drawSystemMap } from '../minimap/draw-system-map';
 import { updateMinimap } from '../minimap/update-minimap';
 import { getSystemMap } from '../minimap/utils/get-system-map';
+// Which bodies have a site on the terrain page
+import TERRAIN_SITES from '../terrain/sites.json';
 
 import { getBodyFacts, hideBodyInfo } from './body-info';
 import { getFocusShift, setFocusOverlay, setFocusShift } from './focus-state';
@@ -348,6 +350,16 @@ const fillPanel = (body: CelestialBodyType): void => {
 
   fillImage(body);
 
+  const terrain = document.getElementById(
+    'focusTerrain'
+  ) as HTMLAnchorElement | null;
+  const site = TERRAIN_SITES.find(({ body: on }) => on === body.id);
+
+  if (terrain) {
+    terrain.hidden = !site;
+    terrain.href = site ? `terrain.html?site=${site.id}` : '';
+  }
+
   if (!facts) return;
 
   const gauges = getGauges(body);
@@ -569,6 +581,12 @@ const createFocusView = (): void => {
   const frame = make('span', '', 'mc-focus-image-frame');
   const img = make<HTMLImageElement>('img', '', '', 'focusImageImg');
   const narrow = globalThis.matchMedia(NARROW);
+  const terrain = make<HTMLAnchorElement>(
+    'a',
+    'Terrain scan',
+    'mc-focus-terrain',
+    'focusTerrain'
+  );
 
   panel.setAttribute('aria-labelledby', 'focusTitle');
   // A Tab stop, as a long list of facts scrolls, by keyboard too
@@ -590,8 +608,10 @@ const createFocusView = (): void => {
     make('p', '', 'mc-focus-kind', 'focusKind'),
     make('h2', 'Target', 'mc-focus-title', 'focusTitle'),
     live,
-    make('dl', '', 'mc-focus-facts', 'focusFacts')
+    make('dl', '', 'mc-focus-facts', 'focusFacts'),
+    terrain
   );
+  terrain.hidden = true;
   caption.append(make('span', 'NAV'), make('b', '', '', 'focusMapCaption'));
   flags.append(make('span', 'Zoom locked', 'mc-focus-status-lock'));
   status.append(make('span', '', '', 'focusClock'), flags);

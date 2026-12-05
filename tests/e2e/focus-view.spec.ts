@@ -42,6 +42,9 @@ const focusEarth = async (page: Page): Promise<void> => {
 };
 
 test.beforeEach(async ({ page }) => {
+  // The planets are drawn where they are on the day: on some days Venus is
+  // drawn over Earth, and a click on Earth opens Venus
+  await page.clock.setFixedTime(new Date('2026-06-01T12:00:00Z'));
   await recordFrames(page);
   await openApp(page);
 });

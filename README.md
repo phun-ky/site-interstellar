@@ -121,6 +121,15 @@ The surface maps in `src/assets/textures/`, downscaled to 2048×1024:
 Gaps in the Europa, Ganymede, Callisto and Ceres mosaics are filled with the
 mean of their latitude, and the Ganymede and Callisto mosaics are brightened.
 
+The terrain view's heights in `src/assets/terrain/`, 256 × 256 cells each,
+averaged from these elevation models by `scripts/terrain/make-sites.mjs`:
+
+| Site             | Source                                                                                                                         | Credit and licence                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Meteor Crater    | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/), zoom 14                                                  | United States 3DEP (formerly NED) terrain data courtesy of the U.S. Geological Survey; public domain |
+| Tranquility Base | LROC [NAC DTM of the Apollo 11 landing site](https://data.lroc.im-ldi.com/lroc/view_rdr_product/NAC_DTM_APOLLO11), 2 m         | NASA/GSFC/Arizona State University; public domain                                                    |
+| Jezero Crater    | USGS Astrogeology [CTX DTM](https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms) K23_062530_1986 / K23_062319_1986, 20 m | NASA/JPL/MSSS; USGS Astrogeology Analysis Ready Data; public domain                                  |
+
 ## Changelog
 
 See the

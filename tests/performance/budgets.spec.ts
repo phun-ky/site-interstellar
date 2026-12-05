@@ -41,9 +41,13 @@ const BUDGETS: Record<string, Budget> = {
   // it, as the page imports only the stars' parameters, the planets' rings
   // and the discoveries it shows, not every observation. js raised from
   // 45500 B for the black holes as bodies: 44974 B before, 45585 B with
-  // them, for their catalogue entries, drawing, facts and Lock menu group
+  // them, for their catalogue entries, drawing, facts and Lock menu group.
+  // js raised from 46000 B for the terrain page's sunlight: 45927 B before,
+  // 47883 B with it. The terrain page uses the planets' data and orbits too,
+  // so the build moves them to a file both pages share. The map's page
+  // loads the same code as before, in two files
   './': {
-    bytes: { html: 3500, js: 46_000, css: 5200, fonts: 46_000, images: 2300 },
+    bytes: { html: 3500, js: 48_000, css: 5200, fonts: 46_000, images: 2300 },
     lcpMs: 1300,
     cls: 0.02,
     inpMs: 150

@@ -30,7 +30,8 @@ describe('CSP_DIRECTIVES', () => {
       'font-src',
       'img-src',
       'manifest-src',
-      'media-src'
+      'media-src',
+      'connect-src'
     ]) {
       assert.deepEqual(CSP_DIRECTIVES[directive], ["'self'"], directive);
     }
@@ -52,7 +53,7 @@ describe('CONTENT_SECURITY_POLICY', () => {
   test('joins every directive', () => {
     assert.equal(
       CONTENT_SECURITY_POLICY,
-      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'"
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
     );
   });
 });

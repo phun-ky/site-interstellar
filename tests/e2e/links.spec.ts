@@ -9,6 +9,7 @@ import {
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import TERRAIN_SITES from '../../src/features/terrain/sites.json' with { type: 'json' };
 import {
   BODY_IMAGES,
   getImageSources
@@ -19,7 +20,7 @@ import { recordFrames } from './helpers';
 /** The built site, as the tests serve it. */
 const DIST = join(import.meta.dirname, '../../dist');
 /** The built pages, relative to the base URL. */
-const PAGES = ['./', '404.html'];
+const PAGES = ['./', '404.html', 'terrain.html'];
 /** Every `href` and `src` on the page, resolved, on the site's own origin. */
 const linksOn = async (page: Page): Promise<string[]> => {
   const origin = new URL(page.url()).origin;
@@ -170,6 +171,11 @@ const reachableUrls = async (
     new URL('browserconfig.xml', baseURL).href
   )) {
     urls.add(url);
+  }
+
+  // The terrain view's heights, fetched as terrain/<id>.u16
+  for (const { id } of TERRAIN_SITES) {
+    urls.add(new URL(`terrain/${id}.u16`, baseURL).href);
   }
 
   for (const id of Object.keys(BODY_IMAGES)) {
