@@ -101,7 +101,7 @@ const makeTiff = (
   const size = { 2: 1, 3: 2, 4: 4, 12: 8 };
   // Header, the IFD, then out-of-line values, then the blocks
   const ifdSize = 2 + entries.length * 12 + 4;
-  let cursor = 8 + ifdSize;
+  const cursor = 8 + ifdSize;
   const extra = [];
   const blockStart = () => cursor + extra.reduce((n, e) => n + e.length, 0);
   const placed = entries.map(([tag, type, values]) => ({ tag, type, values }));
@@ -171,7 +171,6 @@ const makeTiff = (
 
   return file;
 };
-
 const W = 5;
 const H = 4;
 const VALUES = Array.from({ length: W * H }, (_, i) => i * 1.5 - 7.25);

@@ -41,9 +41,13 @@ const BUDGETS: Record<string, Budget> = {
   // it, as the page imports only the stars' parameters, the planets' rings
   // and the discoveries it shows, not every observation. js raised from
   // 45500 B for the black holes as bodies: 44974 B before, 45585 B with
-  // them, for their catalogue entries, drawing, facts and Lock menu group
+  // them, for their catalogue entries, drawing, facts and Lock menu group.
+  // js raised from 46000 B for the terrain page's sunlight: 45927 B before,
+  // 47883 B with it. The terrain page uses the planets' data and orbits too,
+  // so the build moves them to a file both pages share. The map's page
+  // loads the same code as before, in two files
   './': {
-    bytes: { html: 3500, js: 46_000, css: 5200, fonts: 46_000, images: 2300 },
+    bytes: { html: 3500, js: 48_000, css: 5200, fonts: 46_000, images: 2300 },
     lcpMs: 1300,
     cls: 0.02,
     inpMs: 150
@@ -107,18 +111,14 @@ const TYPES: Record<string, ResourceType> = {
   Font: 'fonts',
   Image: 'images'
 };
-
 const IMAGE_URL = /\.(avif|gif|ico|jpe?g|png|svg|webp)$/;
-
 const median = (values: number[]): number =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-
 /** Clicks Moons, as a user does: the interaction INP is measured on. */
 const toggleMoons = async (page: Page): Promise<void> => {
   await page.locator('label[for="toggleMoons"]').click();
   await expect(page.locator('#toggleMoons')).toBeChecked();
 };
-
 const measure = async (
   page: Page,
   path: string,
@@ -222,7 +222,8 @@ for (const [path, budget] of Object.entries(BUDGETS)) {
       type: 'measured',
       description: JSON.stringify(result)
     });
-    console.log(`${path} ${JSON.stringify(result)}`);
+    // eslint-disable-next-line no-console -- the measurements are this run's output
+    console.log(`${path}${JSON.stringify(result)}`);
 
     for (const [type, limit] of Object.entries(budget.bytes)) {
       expect

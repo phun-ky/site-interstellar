@@ -4,11 +4,23 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
-  autoExaggeration,
-  downsample,
+  gridSquares,
+  barycentric,
+  fromMesh,
+  linesBetween,
   makeProjector,
+  NO_ZOOM,
+  sectionArea,
+  steepness,
+  squareIndex,
+  squareMeans,
+  squareShares,
   niceInterval,
-  terrainStats
+  terrainStats,
+  toMesh,
+  unzoomPoint,
+  zoomAbout,
+  zoomPoint
 } from '../terrain-math';
 
 const close = (a: number, b: number, eps = 1e-9) =>
@@ -21,26 +33,6 @@ const ramp = grid(
   4,
   Array.from({ length: 16 }, (_, i) => i % 4)
 );
-
-describe('downsample', () => {
-  test('takes block means, leaving out missing cells, with larger cells', () => {
-    const coarse = downsample(
-      grid(4, 4, [1, 3, 10, NaN, 5, 7, NaN, NaN, 0, 0, 2, 2, 0, 0, 2, 2]),
-      2
-    );
-
-    assert.deepEqual([...coarse.values], [4, 10, 0, 2]);
-    assert.deepEqual(coarse.cellSize, { x: 20, y: 20 });
-  });
-
-  test('leaves out a partial block at the far edges, and a block with no values is missing', () => {
-    const coarse = downsample(grid(3, 3, Array(9).fill(NaN)), 2);
-
-    assert.equal(coarse.rows, 1);
-    assert.equal(coarse.columns, 1);
-    assert.ok(Number.isNaN(coarse.values[0]!));
-  });
-});
 
 describe('terrainStats', () => {
   test('finds the extremes, the ground covered and the mean slope', () => {
@@ -137,20 +129,213 @@ describe('makeProjector', () => {
   });
 });
 
-describe('autoExaggeration', () => {
-  const stats = (relief: number, width: number) => ({
-    ...terrainStats(ramp),
-    min: 0,
-    max: relief,
-    width,
-    height: width
+describe('toMesh', () => {
+  test('puts a mesh cell’s centre on its row and column', () => {
+    // Mesh cell 3 of factor 4 covers full cells 12 to 15, centred on 13.5
+    assert.deepEqual(toMesh({ row: 13.5, column: 1.5 }, 4), {
+      row: 3,
+      column: 0
+    });
+  });
+});
+
+describe('linesBetween', () => {
+  test('gives the lines in a range, ends included, either side of the origin', () => {
+    assert.deepEqual(linesBetween(10, 4, 0, 18), [2, 6, 10, 14, 18]);
+    assert.deepEqual(linesBetween(10, 4, 3, 5), []);
+    assert.deepEqual(linesBetween(0.5, 2.5, 0, 6), [0.5, 3, 5.5]);
+  });
+});
+
+describe('sectionArea', () => {
+  const mesh = { rows: 64, columns: 64 };
+
+  test('is size × size grid squares, centred on the place when the grid goes through it', () => {
+    const lines = {
+      origin: { row: 31.5, column: 20 },
+      step: { row: 3, column: 2.5 }
+    };
+
+    assert.deepEqual(sectionArea({ row: 31.5, column: 20 }, lines, mesh, 4), {
+      row0: 25.5,
+      row1: 37.5,
+      column0: 15,
+      column1: 25
+    });
   });
 
-  test('makes the relief about a fifth of the width, from 1 to 20', () => {
-    // Meteor Crater: 185 m over 4 km
-    assert.equal(autoExaggeration(stats(185.4, 4006)), 4);
-    assert.equal(autoExaggeration(stats(1, 4006)), 20);
-    assert.equal(autoExaggeration(stats(5000, 4006)), 1);
-    assert.equal(autoExaggeration(stats(0, 4006)), 1);
+  test('centres an even size on the nearest crossing, an odd one on the square', () => {
+    const lines = {
+      origin: { row: 0, column: 0 },
+      step: { row: 4, column: 4 }
+    };
+
+    // 31.5 is nearest 32, and 9 nearest 8
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 4), {
+      row0: 24,
+      row1: 40,
+      column0: 0,
+      column1: 16
+    });
+    // 31.5 is in the square from 28 to 32, and 9 in the one from 8 to 12
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 1), {
+      row0: 28,
+      row1: 32,
+      column0: 8,
+      column1: 12
+    });
+    assert.deepEqual(sectionArea({ row: 31.5, column: 9 }, lines, mesh, 3), {
+      row0: 24,
+      row1: 36,
+      column0: 4,
+      column1: 16
+    });
+  });
+
+  test('is cut at the mesh’s edges', () => {
+    const lines = {
+      origin: { row: 0, column: 0 },
+      step: { row: 8, column: 8 }
+    };
+
+    assert.deepEqual(sectionArea({ row: 0, column: 63 }, lines, mesh, 4), {
+      row0: 0,
+      row1: 16,
+      column0: 48,
+      column1: 63
+    });
+  });
+});
+
+describe('fromMesh', () => {
+  test('undoes toMesh', () => {
+    assert.deepEqual(fromMesh(toMesh({ row: 13.5, column: 7 }, 4), 4), {
+      row: 13.5,
+      column: 7
+    });
+  });
+});
+
+describe('barycentric', () => {
+  const triangle = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 0, y: 10 }
+  ];
+
+  test('weighs the corners of a point inside', () => {
+    const [a, b, c] = barycentric({ x: 2, y: 3 }, triangle)!;
+
+    close(a, 0.5);
+    close(b, 0.2);
+    close(c, 0.3);
+  });
+
+  test('is null outside, and for a flat triangle', () => {
+    assert.equal(barycentric({ x: 8, y: 8 }, triangle), null);
+    assert.equal(
+      barycentric({ x: 1, y: 1 }, [
+        { x: 0, y: 0 },
+        { x: 1, y: 1 },
+        { x: 2, y: 2 }
+      ]),
+      null
+    );
+  });
+});
+
+describe('zoomAbout', () => {
+  const size = { width: 200, height: 100 };
+
+  test('keeps the point it zooms about in place, and undoes with unzoomPoint', () => {
+    const at = { x: 150, y: 20 };
+    const before = unzoomPoint(at, size, NO_ZOOM);
+    const view = zoomAbout(NO_ZOOM, size, at, 3);
+    const after = zoomPoint(before, size, view);
+
+    assert.equal(view.zoom, 3);
+    close(after.x, at.x);
+    close(after.y, at.y);
+
+    const back = unzoomPoint(zoomPoint({ x: 7, y: 9 }, size, view), size, view);
+
+    close(back.x, 7);
+    close(back.y, 9);
+  });
+
+  test('stops between no zoom, centred again, and 16 times', () => {
+    const view = zoomAbout(NO_ZOOM, size, { x: 0, y: 0 }, 100);
+
+    assert.equal(view.zoom, 16);
+    assert.deepEqual(zoomAbout(view, size, { x: 0, y: 0 }, 0.01), NO_ZOOM);
+  });
+});
+
+describe('steepness', () => {
+  const slopes = grid(1, 4, [0, Math.PI / 12, Math.PI / 4, NaN]);
+
+  test('gives the steepest slope and the share over the limit, leaving out missing cells', () => {
+    const { steepest, share } = steepness(slopes, 10);
+
+    close(steepest, 45);
+    close(share, 2 / 3);
+  });
+
+  test('is NaN with no slopes', () => {
+    assert.ok(Number.isNaN(steepness(grid(1, 1, [NaN]), 10).share));
+  });
+});
+
+describe('gridSquares and squareIndex', () => {
+  // Lines 2 apart through 3 over a 10 × 10 mesh: squares from 1 to 9
+  const squares = gridSquares(
+    { origin: { row: 3, column: 3 }, step: { row: 2, column: 4 } },
+    { rows: 10, columns: 10 }
+  );
+
+  test('covers the mesh, part squares at its edges included', () => {
+    // Rows: -1–1, 1–3, … 7–9; columns: -5–(-1)… cut: -1–3, 3–7, 7–11
+    assert.deepEqual(
+      { first: squares.first, rows: squares.rows, columns: squares.columns },
+      { first: { row: -2, column: -1 }, rows: 5, columns: 3 }
+    );
+  });
+
+  test('finds a place’s square, and the nearest for one off them', () => {
+    assert.equal(squareIndex(squares, { row: 0, column: 0 }), 0);
+    assert.equal(squareIndex(squares, { row: 3.5, column: 8 }), 2 * 3 + 2);
+    assert.equal(squareIndex(squares, { row: 99, column: -99 }), 4 * 3);
+  });
+});
+
+describe('squareShares', () => {
+  test('gives each grid square the share of its cells that pass', () => {
+    // Steep on the east half of a 4 × 4 grid; squares 2 cells a side
+    const slopes = grid(
+      4,
+      4,
+      Array.from({ length: 16 }, (_, i) => (i % 4 >= 2 ? Math.PI / 4 : 0))
+    );
+    const squares = gridSquares(
+      { origin: { row: 0, column: 0 }, step: { row: 2, column: 2 } },
+      { rows: 4, columns: 4 }
+    );
+
+    assert.deepEqual(
+      [...squareShares(slopes, squares, 1, (s) => s > Math.PI / 6)],
+      [0, 1, 0, 1]
+    );
+  });
+});
+
+describe('squareMeans', () => {
+  test('gives each grid square the mean of its cells', () => {
+    const squares = gridSquares(
+      { origin: { row: 0, column: 0 }, step: { row: 2, column: 2 } },
+      { rows: 4, columns: 4 }
+    );
+
+    // ramp: columns 0 to 3 are 0 to 3 m
+    assert.deepEqual([...squareMeans(ramp, squares, 1)], [0.5, 2.5, 0.5, 2.5]);
   });
 });

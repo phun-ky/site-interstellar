@@ -45,6 +45,7 @@ describe('placeLabels', () => {
   test('never returns two labels that collide, and counts every one left out', () => {
     // A fixed seed, so a failure can be replayed
     let seed = 7;
+
     const random = () => {
       seed = (seed * 16807) % 2147483647;
 

@@ -1,6 +1,3 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import { MOONS, PLANETS, STARS } from '@interstellar-tools/constants';
 import {
   applyMatrix3,
@@ -8,6 +5,9 @@ import {
   subsolarPoint,
   transpose3
 } from '@interstellar-tools/equations';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import { getGlobeOrientation, getSpinPerFrame } from '../get-globe-orientation';
 import {

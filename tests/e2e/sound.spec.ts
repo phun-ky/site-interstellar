@@ -42,19 +42,16 @@ const recordClicks = (page: Page) =>
       return start.apply(this, args);
     };
   });
-
 /** The bands of the clicks played since the last call. */
 const takeClicks = async (page: Page): Promise<number[]> =>
   (await page.evaluate(() => window.__clicks.splice(0))).map(
     ({ frequency }) => frequency
   );
-
 /** A switch: the press, then the release, higher for on and lower for off. */
 const SWITCH_ON = [1800, 3200];
 const SWITCH_OFF = [3200, 1800];
 const TICK_IN = 5200;
 const TICK_OUT = 4200;
-
 /** Whether the ambience is playing: started, not paused, and moving. */
 const ambiencePlays = (page: Page) =>
   expect
@@ -68,13 +65,11 @@ const ambiencePlays = (page: Page) =>
       })
     )
     .toBe(true);
-
 /** Whether the ambience is paused. */
 const ambiencePaused = (page: Page) =>
   page
     .locator('#ambience')
     .evaluate((audio) => (audio as HTMLAudioElement).paused);
-
 /**
  * Makes the window lose or regain focus, as when someone clicks another
  * window: headless pages always report focus, so `hasFocus` is set before
@@ -85,7 +80,6 @@ const setFocused = (page: Page, focused: boolean) =>
     document.hasFocus = () => focused;
     window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
   }, focused);
-
 /**
  * Hides or shows the page, as when someone switches tab: `hidden` is set
  * before the `visibilitychange` event fires, and nothing else is.
@@ -98,7 +92,6 @@ const setHidden = (page: Page, hidden: boolean) =>
     });
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
-
 const audioRequests = (page: Page): string[] => {
   const urls: string[] = [];
 
@@ -108,17 +101,16 @@ const audioRequests = (page: Page): string[] => {
 
   return urls;
 };
-
 /** Opens Settings from the header menu. */
 const openSettings = async (page: Page) => {
   // Behind the menu button only where the header row doesn't fit
   if (await page.locator('#menuToggle').isVisible()) {
     await page.locator('#menuToggle').click();
   }
+
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 };
-
 /** Turns sounds on or off in Settings, then closes it. */
 const setSounds = async (page: Page, ...ids: string[]) => {
   await openSettings(page);
@@ -277,7 +269,9 @@ test.describe('zooming with the wheel', () => {
             '#spaceCanvas'
           ) as HTMLCanvasElement;
           const { left, top, width, height } = canvas.getBoundingClientRect();
+
           let sent = 0;
+
           const timer = setInterval(() => {
             canvas.dispatchEvent(
               new WheelEvent('wheel', {

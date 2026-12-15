@@ -6,7 +6,6 @@ type PointType = { x: number; y: number };
 
 const panel = (page: Page) => page.locator('#lockCentre');
 const map = (page: Page) => page.locator('#mapCentre');
-
 /** Where a body is drawn, from the middle of the canvas, in pixels. */
 const fromMiddle = async (page: Page, id: string): Promise<PointType> => {
   await nextFrames(page);

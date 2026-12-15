@@ -1,7 +1,7 @@
+import { OrbitInterface, Radians } from '@interstellar-tools/types';
+
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-
-import { OrbitInterface, Radians } from '@interstellar-tools/types';
 
 import { precomputeInitialAngles } from '../precompute-initial-angles';
 

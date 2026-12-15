@@ -1,7 +1,7 @@
+import { GALAXIES, STARS } from '@interstellar-tools/constants';
+
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-
-import { GALAXIES, STARS } from '@interstellar-tools/constants';
 
 import { getBlackHoleBodies, toBlackHoleId } from '../black-hole-bodies';
 import {

@@ -12,7 +12,6 @@ const AXE_TAGS = [
   'wcag22aa',
   'best-practice'
 ];
-
 /** Every control, in Tab order. */
 const TAB_ORDER = [
   'skip link',
@@ -46,7 +45,6 @@ const TAB_ORDER = [
   '#pause',
   '#resetToNow'
 ];
-
 const axeViolations = async (page: Page): Promise<string[]> => {
   const { violations } = await new AxeBuilder({ page })
     .withTags(AXE_TAGS)
@@ -57,7 +55,6 @@ const axeViolations = async (page: Page): Promise<string[]> => {
       `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`
   );
 };
-
 /** Describes the focused element and whether its focus can be seen. */
 const describeFocus = (page: Page) =>
   page.evaluate(() => {
@@ -69,14 +66,14 @@ const describeFocus = (page: Page) =>
         : element;
     const { outlineStyle, outlineWidth } = getComputedStyle(shown);
     const box = shown.getBoundingClientRect();
+    // A header link: its accessible name, without the `↗`
+    const name =
+      element.getAttribute('aria-label') ??
+      element.textContent?.replace('↗', '').trim();
+    const id = element.id ? `#${element.id}` : `link ${name}`;
 
     return {
-      id: element.matches('.mc-skip')
-        ? 'skip link'
-        : element.id
-          ? `#${element.id}`
-          : // A header link: its accessible name, without the `↗`
-            `link ${element.getAttribute('aria-label') ?? element.textContent?.replace('↗', '').trim()}`,
+      id: element.matches('.mc-skip') ? 'skip link' : id,
       outlined: outlineStyle !== 'none' && parseFloat(outlineWidth) > 0,
       onScreen:
         box.width > 0 &&

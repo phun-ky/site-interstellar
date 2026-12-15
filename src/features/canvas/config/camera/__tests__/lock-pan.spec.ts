@@ -14,6 +14,7 @@ import {
 const countChanges = (run: () => void): number => {
   const target = new EventTarget();
   const previous = globalThis.document;
+
   let count = 0;
 
   target.addEventListener(LOCK_PAN_CHANGE, () => count++);
@@ -111,6 +112,7 @@ describe('centreLocked, eased', () => {
       matchMedia: globalThis.matchMedia,
       now: performance.now
     };
+
     let pending: ((at: number) => void) | null = null;
 
     globalThis.requestAnimationFrame = (callback) => {
