@@ -104,11 +104,11 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-condensed": "^5.3.0",
-    "@interstellar-tools/constants": "^3.0.5",
+    "@interstellar-tools/constants": "^3.1.0",
     "@interstellar-tools/equations": "^2.3.1",
     "@interstellar-tools/maps": "^0.14.1",
     "@interstellar-tools/temporal": "^2.0.3",
-    "@interstellar-tools/types": "^3.1.3"
+    "@interstellar-tools/types": "^3.2.0"
   },
   "overrides": {
     "katex": "0.18.4"
