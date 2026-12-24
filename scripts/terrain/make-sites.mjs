@@ -184,7 +184,7 @@ const SITES = [
     ],
     credit: {
       text: 'CTX DTM K23_062530 / K23_062319: NASA/JPL/MSSS, USGS Astrogeology Analysis Ready Data',
-      url: 'https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms'
+      url: 'https://stac.astrogeology.usgs.gov/arddocs/data/mars/ctxdtms/'
     }
   }
 ];
