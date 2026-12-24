@@ -1,6 +1,3 @@
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
-
 import AxeBuilder from '@axe-core/playwright';
 import {
   type APIRequestContext,
@@ -9,6 +6,10 @@ import {
   test
 } from '@playwright/test';
 
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+import TERRAIN_SITES from '../../src/features/terrain/sites.json' with { type: 'json' };
 import {
   BODY_IMAGES,
   getImageSources
@@ -18,10 +19,8 @@ import { recordFrames } from './helpers';
 
 /** The built site, as the tests serve it. */
 const DIST = join(import.meta.dirname, '../../dist');
-
 /** The built pages, relative to the base URL. */
-const PAGES = ['./', '404.html'];
-
+const PAGES = ['./', '404.html', 'terrain.html'];
 /** Every `href` and `src` on the page, resolved, on the site's own origin. */
 const linksOn = async (page: Page): Promise<string[]> => {
   const origin = new URL(page.url()).origin;
@@ -37,7 +36,6 @@ const linksOn = async (page: Page): Promise<string[]> => {
 
   return urls.filter((url) => new URL(url).origin === origin);
 };
-
 /** The files a stylesheet loads through `url(...)`, resolved. */
 const urlsInStylesheet = async (
   request: APIRequestContext,
@@ -50,7 +48,6 @@ const urlsInStylesheet = async (
     .filter((url) => !url.startsWith('data:'))
     .map((url) => new URL(url, stylesheet).href);
 };
-
 /** The icons and start URL in the web manifest, resolved. */
 const urlsInManifest = async (
   request: APIRequestContext,
@@ -65,7 +62,6 @@ const urlsInManifest = async (
     ...icons.map(({ src }: { src: string }) => new URL(src, manifest).href)
   ];
 };
-
 /** The images `browserconfig.xml` names, resolved. */
 const urlsInBrowserConfig = async (
   request: APIRequestContext,
@@ -77,7 +73,6 @@ const urlsInBrowserConfig = async (
     ([, src]) => new URL(src, config).href
   );
 };
-
 /** The social card and other images named in `<meta>` tags, on the site's own origin. */
 const metaImagesOn = async (page: Page): Promise<string[]> => {
   const contents = await page.evaluate(() =>
@@ -94,7 +89,6 @@ const metaImagesOn = async (page: Page): Promise<string[]> => {
       new URL(new URL(content).pathname.replace(/^\//, ''), SERVER_ROOT).href
   );
 };
-
 /** The source map a script names in its `sourceMappingURL` comment, resolved. */
 const sourceMapOf = async (
   request: APIRequestContext,
@@ -105,7 +99,6 @@ const sourceMapOf = async (
 
   return map ? [new URL(map, script).href] : [];
 };
-
 /**
  * The site's own files a script names, such as the background sound it plays
  * on request: quoted paths relative to the site, resolved against `baseURL`,
@@ -122,6 +115,7 @@ const filesNamedIn = async (
   return [
     ...[
       ...js.matchAll(
+        // eslint-disable-next-line @stylistic/max-len -- one regex, readable as the paths it matches
         /["'`]([a-z][\w-]*(?:\/[\w.-]+)+\.(?:webm|m4a|mp3|ogg|png|svg|jpg|webp|js|css))["'`]/g
       )
     ].map(([, path]) => new URL(path, baseURL).href),
@@ -130,10 +124,8 @@ const filesNamedIn = async (
     )
   ];
 };
-
 /** The test server's root, where the site's path starts. */
 const SERVER_ROOT = 'http://127.0.0.1:3000/';
-
 /**
  * Every file the built site asks for: the pages, what they link and load, what
  * their stylesheets, scripts and manifest load in turn (a script's source map
@@ -181,6 +173,11 @@ const reachableUrls = async (
     urls.add(url);
   }
 
+  // The terrain view's heights, fetched as terrain/<id>.u16
+  for (const { id } of TERRAIN_SITES) {
+    urls.add(new URL(`terrain/${id}.u16`, baseURL).href);
+  }
+
   for (const id of Object.keys(BODY_IMAGES)) {
     const { srcset } = getImageSources(id, '');
 
@@ -191,7 +188,6 @@ const reachableUrls = async (
 
   return urls;
 };
-
 /** Every file in the build, relative to `dist/`. */
 const builtFiles = (dir = DIST, prefix = ''): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>

@@ -1,6 +1,3 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import {
   AU_METERS,
   J2000_UTC,
@@ -9,6 +6,9 @@ import {
 } from '@interstellar-tools/constants';
 import { orbitFrameToIcrf, stateAt } from '@interstellar-tools/equations';
 import { OrbitInterface } from '@interstellar-tools/types';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import {
   applyMatrix,
@@ -94,6 +94,7 @@ describe('the flat orientation, as the 2D map draws it', () => {
   test('turns an orbit by its node plus its periapsis, and keeps it flat', () => {
     const turned = { ...plain, om: 30, w: 60, i: 40 } as OrbitInterface;
     const [x, y] = getPerifocalPosition(plain);
+
     // 90° turned: (x, y) becomes (-y, x), then y is flipped for the canvas
     close(getFlatPosition(turned), [-y, -x]);
   });

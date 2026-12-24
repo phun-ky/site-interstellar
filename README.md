@@ -24,37 +24,20 @@ view information and follow all known celestial bodies, including calculating
 trajectories of asteroids.
 
 Today it is a 2D map of the Milky Way's centre with the S-stars round
-Sagittarius A*, nearby and bright stars, TRAPPIST-1 and its planets, the solar
-system with its dwarf planets and the interstellar objects passing through it,
-and the galaxies around the Milky Way, moving in real time or faster. Orbits are
-drawn flat, each turned to its real direction:
+Sagittarius A\*, nearby stars, TRAPPIST-1, the solar system with its dwarf
+planets and interstellar visitors, and the galaxies around the Milky Way, moving
+in real time or faster.
 
-- Pan with the mouse or a finger, and zoom with the wheel or a pinch, locked on
-  a body or not, and choose Centre, or press C, to bring a locked body back to
-  the middle.
-- Lock on any star, planet, moon, comet, asteroid, interstellar object, galaxy
-  or black hole to follow it, and choose Info beside the Lock menu for its
-  details. Sagittarius A\* is at the Milky Way's centre; M31\*, M87\* and
-  Centaurus A\* take over their galaxy's core once you zoom inside it.
-- Keep your bearings with the minimap, which shows one level up from the map:
-  the system around the locked body, the Milky Way with a marker where you are,
-  or the Milky Way among its neighbours.
-- Click or tap a body to look at it up close: time holds, and a cockpit visor
-  shows its facts, its live range, bearing and speed, where it is in its system
-  and, for the planets, large moons, black holes, galaxies and interstellar
-  visitors, a real image of it, credited. Release target, or Escape, returns to
-  its parent with it in view.
-- Start over the solar system, locked on the Sun, and jump to the whole galaxy
-  and back from the views at the bottom of the map, or open Bodies to find any
-  body in a table, sort and filter it, and lock on it.
-- Switch moons, asteroid belts, asteroids, comets, interstellar objects, the
-  starfield, arrows to off-screen bodies, labels and orbits on and off. The
-  starfield has depth: faint far stars, some of them redshifted, and nearer ones
-  that drift a little more as you pan and zoom.
-- Hold the simulation, change its speed, or reset it to now.
-- Turn sounds on in Settings, from the menu at the top right: a background
-  ambience, a click as each switch is flicked, and a tick as you zoom, each on
-  its own. They are off on every visit.
+- Pan by dragging with the mouse or a finger, and zoom with the wheel or a
+  pinch.
+- Lock on any star, planet, moon, comet, asteroid, galaxy or black hole to
+  follow it and read its details, or find it in the Bodies table.
+- Click or tap a body to look at it up close, with its facts, live range and,
+  for many, a real image.
+- Keep your bearings with a minimap one level up from the map.
+- Switch layers such as moons, comets, labels and orbits on and off, and hold,
+  speed up or reset the simulation.
+- Turn on sounds in Settings. They are off on every visit.
 
 The orbital mechanics come from
 [Interstellar Tools](https://phun-ky.net/interstellar-tools/).
@@ -83,41 +66,21 @@ See the [roadmap](ROADMAP.md) for what is planned next, and what is not.
 
 ## Known issues
 
-- Orbits are drawn flat: inclination is ignored until the map is 3D (see the
-  [timeline](#timeline)).
+- Orbits are drawn flat, each turned to its real direction: inclination is
+  ignored until the map is 3D (see the [timeline](#timeline)).
 
 ## Development
 
-Requires Node 22.13 or later on 22, or Node 24 or later, and npm 11 or later.
-
 ```sh
 npm ci
-# Run the dev server on http://localhost:3000/site-interstellar/
-npm run dev
-# Build to dist/, then serve the build as GitHub Pages does
-npm run build
-npm run preview
-# Lint, check formatting and typecheck
-npm run lint
-npm run format:check
-npm run typecheck
-# Fix formatting
-npm run format
-# Validate the built HTML (after a build)
-npm run lint:html
-# Unit tests, with or without the coverage floor
+npm run dev # http://localhost:3000/site-interstellar/
 npm test
-npm run test:coverage
-# End-to-end tests (builds first)
+npm run build
 npm run test:e2e
-# Performance budgets on a throttled phone (after a build)
-npm run test:performance
-# Rebuild CHANGELOG.md from main (after git fetch)
-npm run changelog
 ```
 
-The end-to-end tests and the performance budgets use the installed Google
-Chrome.
+The [contributing guide](CONTRIBUTING.md#your-first-code-contribution) has the
+requirements, the architecture, every script and the tests.
 
 ## Contributing
 
@@ -132,6 +95,40 @@ This project is licensed under a
 [GPL-3.0 License](https://choosealicense.com/licenses/gpl-3.0/). - see the
 [LICENSE](https://github.com/phun-ky/site-interstellar/blob/main/LICENSE) file
 for details.
+
+The surface maps in `src/assets/textures/`, downscaled to 2048×1024:
+
+| Body      | Source                                                                                                                                                   | Credit and licence                                                            |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Mercury   | USGS [MESSENGER MDIS global color mosaic](https://astrogeology.usgs.gov/search/map/mercury_messenger_mdis_global_color_mosaic_665m), made grayscale      | MESSENGER Team, NASA/JHUAPL/CIW; USGS Astrogeology; public domain             |
+| Venus     | USGS [Magellan C3-MDIR synthetic color mosaic](https://astrogeology.usgs.gov/search/map/venus_magellan_global_c3_mdir_synthetic_color_mosaic_4641m)      | NASA/JPL Magellan; USGS Astrogeology; public domain. The colour is simulated  |
+| Earth     | [Blue Marble: Next Generation](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/), July 2004, with topography and bathymetry | NASA Earth Observatory                                                        |
+| Moon      | NASA SVS [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720), from Lunar Reconnaissance Orbiter data                                                          | NASA's Scientific Visualization Studio                                        |
+| Mars      | [Solar System Scope](https://www.solarsystemscope.com/textures/)                                                                                         | Solar System Scope, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Ceres     | USGS [Dawn FC global mosaic](https://astrogeology.usgs.gov/search/map/ceres_dawn_fc_global_mosaic_400m)                                                  | NASA/JPL-Caltech/UCLA/MPS/DLR/IDA                                             |
+| Io        | USGS [Galileo SSI/Voyager color merged mosaic](https://astrogeology.usgs.gov/search/map/io_galileo_ssi_voyager_color_merged_global_mosaic_1km)           | NASA/JPL; USGS Astrogeology; public domain                                    |
+| Europa    | USGS [Voyager/Galileo SSI global mosaic](https://astrogeology.usgs.gov/search/map/europa_voyager_galileo_ssi_global_mosaic_500m)                         | NASA/JPL; USGS Astrogeology                                                   |
+| Ganymede  | USGS [Voyager/Galileo SSI global mosaic](https://astrogeology.usgs.gov/search/map/ganymede_voyager_galileo_ssi_global_mosaic_1km)                        | NASA/JPL; USGS Astrogeology; public domain                                    |
+| Callisto  | USGS [Galileo/Voyager global mosaic](https://astrogeology.usgs.gov/search/map/callisto_galileo_voyager_global_mosaic_1km)                                | NASA/JPL; USGS Astrogeology; public domain                                    |
+| Mimas     | [PIA17214](https://science.nasa.gov/photojournal/mimas-global-map-june-2017/)                                                                            | NASA/JPL-Caltech/Space Science Institute                                      |
+| Enceladus | USGS [Cassini global mosaic](https://astrogeology.usgs.gov/search/map/enceladus_cassini_global_mosaic_110m)                                              | NASA/JPL/Space Science Institute; USGS Astrogeology; public domain            |
+| Tethys    | USGS [Cassini global mosaic](https://astrogeology.usgs.gov/search/map/tethys_cassini_global_mosaic_293m)                                                 | T. Roatsch et al.; NASA/JPL/Space Science Institute; public domain            |
+| Dione     | USGS [Cassini/Voyager global mosaic](https://astrogeology.usgs.gov/search/map/dione_cassini_voyager_global_mosaic_154m)                                  | NASA/JPL/Space Science Institute; USGS Astrogeology; public domain            |
+| Rhea      | USGS [Cassini/Voyager global mosaic](https://astrogeology.usgs.gov/search/map/rhea_cassini_voyager_global_mosaic_417m)                                   | T. Roatsch et al.; NASA/JPL/Space Science Institute; public domain            |
+| Iapetus   | USGS [Cassini/Voyager global mosaic](https://astrogeology.usgs.gov/search/map/iapetus_cassini_voyager_global_mosaic_803m)                                | NASA/JPL/Space Science Institute; USGS Astrogeology; public domain            |
+| Titan     | USGS [Cassini ISS global mosaic](https://astrogeology.usgs.gov/search/map/titan_cassini_iss_global_mosaic_4005m), 938 nm (PIA19658)                      | Cassini ISS Team, NASA/JPL-Caltech/SSI                                        |
+
+Gaps in the Europa, Ganymede, Callisto and Ceres mosaics are filled with the
+mean of their latitude, and the Ganymede and Callisto mosaics are brightened.
+
+The terrain view's heights in `src/assets/terrain/`, 256 × 256 cells each,
+averaged from these elevation models by `scripts/terrain/make-sites.mjs`:
+
+| Site             | Source                                                                                                                         | Credit and licence                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Meteor Crater    | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/), zoom 14                                                  | United States 3DEP (formerly NED) terrain data courtesy of the U.S. Geological Survey; public domain |
+| Tranquility Base | LROC [NAC DTM of the Apollo 11 landing site](https://data.lroc.im-ldi.com/lroc/view_rdr_product/NAC_DTM_APOLLO11), 2 m         | NASA/GSFC/Arizona State University; public domain                                                    |
+| Jezero Crater    | USGS Astrogeology [CTX DTM](https://stac.astrogeology.usgs.gov/docs/data/mars/ctxdtms) K23_062530_1986 / K23_062319_1986, 20 m | NASA/JPL/MSSS; USGS Astrogeology Analysis Ready Data; public domain                                  |
 
 ## Changelog
 
@@ -150,14 +147,3 @@ maintain my projects, create new ones and contribute to the large community
 we're all part of :)
 
 [Support me on GitHub Sponsors](https://github.com/sponsors/phun-ky).
-
----
-
-p.s. **Ukraine is still under brutal Russian invasion. A lot of Ukrainian people
-are hurt, without shelter and need help**. You can help in various ways, for
-instance, directly helping refugees, spreading awareness, putting pressure on
-your local government or companies. You can also support Ukraine by donating
-e.g. to [Red Cross](https://www.icrc.org/en/donate/ukraine),
-[Ukraine humanitarian organisation](https://savelife.in.ua/en/donate-en/#donate-army-card-weekly)
-or
-[donate Ambulances for Ukraine](https://www.gofundme.com/f/help-to-save-the-lives-of-civilians-in-a-war-zone).

@@ -1,7 +1,7 @@
+import { MOONS, PLANETS } from '@interstellar-tools/constants';
+
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
-
-import { MOONS, PLANETS } from '@interstellar-tools/constants';
 
 import { getBodiesInView, MAX_BODIES_IN_VIEW } from '../get-bodies-in-view';
 import { getInViewRows } from '../get-in-view-rows';

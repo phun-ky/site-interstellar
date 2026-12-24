@@ -266,7 +266,7 @@ export const attachEventHandlers = (props: AttachEventHandlersPropsType) => {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       globalThis.PAUSE = true; // Pause simulation when tab is hidden
-    } else if (!isHeldByUser && !isFocusView()) {
+    } else if (!isHeldByUser) {
       globalThis.PAUSE = false; // Resume simulation when tab is visible
     }
   });
@@ -289,6 +289,10 @@ export const attachEventHandlers = (props: AttachEventHandlersPropsType) => {
   );
 
   document.addEventListener('keydown', (event) => {
+    // A modal dialog, such as Settings, has the keys: Escape closes it, not
+    // the focus view behind it
+    if (document.querySelector('dialog:modal')) return;
+
     // C puts the locked body back in the middle, unless typing in a field
     if (
       event.key.toLowerCase() === 'c' &&

@@ -1,11 +1,10 @@
+import { AU_PER_LY } from '@interstellar-tools/constants';
+
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { AU_PER_LY } from '@interstellar-tools/constants';
-
 import { OrbitingBodyType } from '../../../types/orbiting-bodies';
 import { findBodyById } from '../../celestial-bodies/utils/body-catalog';
-
 import {
   getMinimapContext,
   MILKY_WAY_RADIUS_AU,

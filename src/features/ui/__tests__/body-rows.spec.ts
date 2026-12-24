@@ -1,6 +1,3 @@
-import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
-
 import {
   INTERSTELLAR_OBJECTS,
   MOONS,
@@ -8,6 +5,9 @@ import {
   STARS,
   SYSTEMS
 } from '@interstellar-tools/constants';
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
 
 import {
   BLACK_HOLE_BODIES,

@@ -1,7 +1,7 @@
+import { CelestialBodyType } from '@interstellar-tools/types';
+
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-
-import { CelestialBodyType } from '@interstellar-tools/types';
 
 import { findBodyById } from '../../celestial-bodies/utils/body-catalog';
 import {

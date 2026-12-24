@@ -17,7 +17,6 @@ const LINKS: [string, string, boolean][] = [
   ],
   ['GitHub repository', 'https://github.com/phun-ky/site-interstellar', false]
 ];
-
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' });
 /** How far the simulation status runs past where the menu row starts, in pixels: 0 or less when it is clear. */
 const statusUnderMenu = (page: Page): Promise<number> =>

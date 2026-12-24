@@ -6,7 +6,6 @@ import { describe, test } from 'node:test';
 // values are checked in tests/e2e/metadata.spec.ts
 const SITE_URL = '%SITE_URL%';
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
-
 /** The `content` of a `<meta property="…">` tag, or `null`. */
 const metaProperty = (property: string): string | null => {
   const tag = html.match(

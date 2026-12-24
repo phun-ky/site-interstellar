@@ -18,15 +18,14 @@ import { getOrbitState } from '../celestial-bodies/utils/get-orbit-state';
 import { drawSystemMap } from '../minimap/draw-system-map';
 import { updateMinimap } from '../minimap/update-minimap';
 import { getSystemMap } from '../minimap/utils/get-system-map';
+// Which bodies have a site on the terrain page
+import TERRAIN_SITES from '../terrain/sites.json';
 
 import { getBodyFacts, hideBodyInfo } from './body-info';
 import { getFocusShift, setFocusOverlay, setFocusShift } from './focus-state';
 import { enableLayersFor, LOCK_CHANGE, markZoomingOrPanning } from './lock-on';
 import { updateScaleDisplay } from './update-scale-display';
-import {
-  updateLockStatus,
-  updateSimulationStatus
-} from './update-simulation-status';
+import { updateLockStatus } from './update-simulation-status';
 import {
   getBodyImage,
   getCreditText,
@@ -55,8 +54,6 @@ const IMAGE_SIZES = '(max-width: 1023px) calc(100vw - 72px), 240px';
 
 let animation: number | null = null;
 let liveLoop: number | null = null;
-/** Whether time was held before the focus view held it, to restore on close. */
-let wasPaused = false;
 /** What had keyboard focus before the view opened, to return it on close. */
 let returnFocus: HTMLElement | null = null;
 
@@ -353,6 +350,16 @@ const fillPanel = (body: CelestialBodyType): void => {
 
   fillImage(body);
 
+  const terrain = document.getElementById(
+    'focusTerrain'
+  ) as HTMLAnchorElement | null;
+  const site = TERRAIN_SITES.find(({ body: on }) => on === body.id);
+
+  if (terrain) {
+    terrain.hidden = !site;
+    terrain.href = site ? `terrain.html?site=${site.id}` : '';
+  }
+
   if (!facts) return;
 
   const gauges = getGauges(body);
@@ -383,7 +390,7 @@ const fillPanel = (body: CelestialBodyType): void => {
 
 /**
  * Opens the focus view on a body: what clicking it does (locking is the
- * Lock menu's). Time holds, the camera centres on the body and zooms until
+ * Lock menu's). Time keeps running, the camera centres on the body and zooms until
  * its disc covers about half the height (2/3 on a narrow screen), the HUD
  * panels slide out, and arrows and zooming are off. A panel describes the
  * body, a visor of tapes reads its bearing, range and speed, and the
@@ -419,10 +426,6 @@ export const openFocusView = (body: CelestialBodyType): void => {
 
   if (info) info.disabled = true;
 
-  // Time holds, so the body stays put while it is looked at
-  wasPaused = globalThis.PAUSE;
-  globalThis.PAUSE = true;
-  updateSimulationStatus(true);
   fillPanel(body);
   panel.hidden = false;
   close.hidden = false;
@@ -440,8 +443,8 @@ export const openFocusView = (body: CelestialBodyType): void => {
 };
 
 /**
- * Closes the focus view: the panels, arrows and zooming come back, time
- * runs again (unless it was held before), and the camera zooms out and pans
+ * Closes the focus view: the panels, arrows and zooming come back, and the
+ * camera zooms out and pans
  * to the clicked body's parent (the Sun for Earth, Earth for the Moon),
  * close enough that the body is still in view. The camera is left free,
  * not locked.
@@ -464,8 +467,6 @@ export const closeFocusView = (): void => {
 
   globalThis.FOCUSED_CELESTIAL_BODY = null;
   globalThis.LOCKED_CELESTIAL_BODY = null;
-  globalThis.PAUSE = wasPaused;
-  updateSimulationStatus(wasPaused);
   document.documentElement.classList.remove('is-focus-view');
   document.dispatchEvent(new Event(LOCK_CHANGE));
 
@@ -550,7 +551,7 @@ const decorative = <T extends HTMLElement>(element: T): T => {
 /**
  * Builds the focus view: the data column (designation, path, kind, name,
  * live readouts and facts), the body's image, the system map's caption, the
- * status strip (clock, Time held, Zoom locked) and Release target. Hidden
+ * status strip (clock, Zoom locked) and Release target. Hidden
  * until a body is clicked.
  */
 const createFocusView = (): void => {
@@ -580,6 +581,12 @@ const createFocusView = (): void => {
   const frame = make('span', '', 'mc-focus-image-frame');
   const img = make<HTMLImageElement>('img', '', '', 'focusImageImg');
   const narrow = globalThis.matchMedia(NARROW);
+  const terrain = make<HTMLAnchorElement>(
+    'a',
+    'Terrain scan',
+    'mc-focus-terrain',
+    'focusTerrain'
+  );
 
   panel.setAttribute('aria-labelledby', 'focusTitle');
   // A Tab stop, as a long list of facts scrolls, by keyboard too
@@ -601,13 +608,12 @@ const createFocusView = (): void => {
     make('p', '', 'mc-focus-kind', 'focusKind'),
     make('h2', 'Target', 'mc-focus-title', 'focusTitle'),
     live,
-    make('dl', '', 'mc-focus-facts', 'focusFacts')
+    make('dl', '', 'mc-focus-facts', 'focusFacts'),
+    terrain
   );
+  terrain.hidden = true;
   caption.append(make('span', 'NAV'), make('b', '', '', 'focusMapCaption'));
-  flags.append(
-    make('span', 'Time held', 'mc-focus-status-lock'),
-    make('span', 'Zoom locked', 'mc-focus-status-lock')
-  );
+  flags.append(make('span', 'Zoom locked', 'mc-focus-status-lock'));
   status.append(make('span', '', '', 'focusClock'), flags);
   close.type = 'button';
   close.hidden = true;

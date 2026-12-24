@@ -72,7 +72,8 @@
     "test:performance": "playwright test -c playwright.performance.config.mjs",
     "check:bestpractices": "node scripts/check-bestpractices.mjs",
     "bestpractices:url": "node scripts/bestpractices-url.mjs",
-    "changelog": "node scripts/changelog.mjs"
+    "changelog": "node scripts/changelog.mjs",
+    "banners": "node scripts/banners/render.mjs"
   },
   "config": {
     "commitizen": {
@@ -80,21 +81,21 @@
     }
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
-    "@playwright/test": "^1.50.1",
-    "@types/node": "^22.13.1",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
     "cssnano": "^9.9.0",
-    "eslint": "^10.14.0",
-    "eslint-config-phun-ky": "^2.0.10",
-    "fast-check": "^4.10.3",
+    "eslint": "^10.16.0",
+    "eslint-config-phun-ky": "^3.0.3",
+    "fast-check": "^4.11.0",
     "git-cz": "^4.9.0",
-    "globals": "^17.14.0",
-    "html-validate": "^11.18.0",
-    "postcss": "^8.5.2",
-    "prettier": "^3.9.10",
+    "globals": "^17.15.0",
+    "html-validate": "^11.24.0",
+    "postcss": "^8.5.34",
+    "prettier": "^3.10.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vite": "^8.3.6",
+    "vite": "^8.4.1",
     "vite-plugin-static-copy": "^4.1.1"
   },
   "engines": {
@@ -103,10 +104,11 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-condensed": "^5.3.0",
-    "@interstellar-tools/constants": "^3.0.0",
-    "@interstellar-tools/equations": "^2.0.0",
-    "@interstellar-tools/temporal": "^2.0.0",
-    "@interstellar-tools/types": "^3.0.0"
+    "@interstellar-tools/constants": "^3.1.0",
+    "@interstellar-tools/equations": "^2.3.1",
+    "@interstellar-tools/maps": "^0.14.1",
+    "@interstellar-tools/temporal": "^2.0.3",
+    "@interstellar-tools/types": "^3.2.0"
   },
   "overrides": {
     "katex": "0.18.4"
