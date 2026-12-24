@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -37,7 +37,8 @@ jobs:
       # The Markdown documents and the built pages, http and https links only.
       # The pages' own paths resolve under dist/ as local files, which the
       # scheme filter skips: the end-to-end tests check those.
-      # savelife.in.ua answers automated requests with 403.
+      # savelife.in.ua and npmjs.com answer automated requests with 403, and
+      # solarsystemscope.com with 202 Accepted.
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           # prettier-ignore
@@ -48,8 +49,9 @@ jobs:
             --root-dir ${{ github.workspace }}/dist
             --exclude-loopback
             --exclude '^https://savelife\.in\.ua/'
+            --exclude '^https://www\.npmjs\.com/'
             --max-retries 3
-            --accept 200,206,429
+            --accept 200,202,206,429
             './*.md'
             './.github/**/*.md'
             './dist/*.html'
