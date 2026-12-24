@@ -552,13 +552,17 @@ test.describe('on a desktop', () => {
     await nextFrames(page);
     expect((await readCanvas(page)).sum).not.toBe(unlit.sum);
 
-    // Later in the day: the Sun lower, the shadows longer
+    // A tenth of a sol (2.4 local hours) on, or back on days when 15:00 sits
+    // in the last tenth of the slider: the Sun moves, and the shadows with it
     const afternoon = await readCanvas(page);
     const time = page.locator('#terrainSunTime');
     const value = Number(await time.inputValue());
+    const later = value <= 900;
 
-    await time.fill(String(Math.min(1000, value + 100)));
-    await expect(figure('Local solar time')).toHaveText(/^1[78]:\d\d$/);
+    await time.fill(String(later ? value + 100 : value - 100));
+    await expect(figure('Local solar time')).toHaveText(
+      later ? /^1[78]:\d\d$/ : /^1[23]:\d\d$/
+    );
     await nextFrames(page);
     expect((await readCanvas(page)).sum).not.toBe(afternoon.sum);
     await expect(page).toHaveURL(/&sun=\d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
